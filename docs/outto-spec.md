@@ -1,4 +1,4 @@
-# Outto: product spec (v0.3)
+# Outto: product spec (v1.0, locked 2026-12-21)
 
 Outto is an internal outbound tool for a small GTM team, modeled on the core of needle.app (see `needle-reference-spec.md`). The dashboard comes first. LinkedIn and email go out through Unipile. Every AI message is approved by a person before it sends.
 
@@ -222,6 +222,6 @@ When done, the user lands on the dashboard with a "Create your first campaign ->
 - Page header in Funnel Display at 28–32px. Dense tables in Inter 13–14px with mono numbers.
 - Same tokens and radius 0. Light mode only (white base), per the B&W direction.
 
-## 8. Open questions
-- Hero illustration theme (7.4): paper planes, lighthouse, or something else?
-- Product name and logo: keep "Outto" with a pixel logomark?
+## 8. Resolved
+- Hero illustration: paper planes flying over a pixel horizon.
+- Name: Outto, with a pixel paper-plane logomark.

@@ -1,0 +1,49 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+
+const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks"];
+
+function isPublic(pathname: string) {
+  return PUBLIC.some((p) => (p === "/" ? pathname === "/" : pathname === p || pathname.startsWith(p + "/")));
+}
+
+export async function proxy(request: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) {
+    // Not configured yet: allow public pages, send app routes to sign-in (which explains setup).
+    if (isPublic(request.nextUrl.pathname)) return NextResponse.next();
+    return NextResponse.redirect(new URL("/sign-in?setup=1", request.url));
+  }
+
+  let response = NextResponse.next({ request });
+  const supabase = createServerClient(url, key, {
+    cookies: {
+      getAll: () => request.cookies.getAll(),
+      setAll: (toSet) => {
+        toSet.forEach(({ name, value }) => request.cookies.set(name, value));
+        response = NextResponse.next({ request });
+        toSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+      },
+    },
+  });
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { pathname } = request.nextUrl;
+  if (!user && !isPublic(pathname)) {
+    const to = new URL("/sign-in", request.url);
+    to.searchParams.set("next", pathname);
+    return NextResponse.redirect(to);
+  }
+  if (user && pathname === "/sign-in") {
+    return NextResponse.redirect(new URL("/home", request.url));
+  }
+  return response;
+}
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)"],
+};

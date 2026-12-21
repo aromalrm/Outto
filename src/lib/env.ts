@@ -1,0 +1,12 @@
+export const env = {
+  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+  supabaseKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "",
+  supabaseServiceKey: process.env.SUPABASE_SECRET_KEY ?? "",
+  unipileDsn: process.env.UNIPILE_DSN ?? "", // e.g. https://api8.unipile.com:13851
+  unipileApiKey: process.env.UNIPILE_API_KEY ?? "",
+  unipileWebhookSecret: process.env.UNIPILE_WEBHOOK_SECRET ?? "",
+  appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
+};
+
+export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseKey);
+export const unipileConfigured = Boolean(env.unipileDsn && env.unipileApiKey);
