@@ -1,4 +1,4 @@
-# Outto: product spec (draft v0.1)
+# Outto: product spec (draft v0.2)
 
 Outto is an internal outbound tool for a small GTM team, modeled on the core of needle.app (see `needle-reference-spec.md`). The dashboard comes first. LinkedIn and email go out through Unipile. Every AI message is approved by a person before it sends.
 
@@ -19,13 +19,19 @@ Outto is an internal outbound tool for a small GTM team, modeled on the core of 
 | CRM | HubSpot (sync and suppression) |
 | Stack | Next.js (App Router) + Supabase + Vercel. Claude for AI. |
 | Timeline | No deadline. Phased. |
+| Meetings | Calendly / Cal.com webhook marks a lead Booked when the booking email matches |
+| Email senders | Main work mailboxes (Google Workspace / Outlook). Low volume, no cold domains. |
+| Visibility | Everyone sees everything. Anyone can approve or reply for any sender. |
+| Limits | Defaults in 4.1 confirmed |
+| AI models | Mid-tier Claude for first-touch drafts and sentiment, top-tier Claude for reply drafts |
+| Design | Style of boat.dev (fonts, landing page, onboarding), black and white only. Details pending (see 7). |
 
 ## 2. Users and roles
 
 | Role | Can |
 |---|---|
 | Admin | Everything, plus integrations, users, global limits |
-| Member | Own senders, campaigns, approvals. Sees the whole team's inbox (default, open question Q3). |
+| Member | Sees and acts on all senders, campaigns, approvals and inbox. Cannot manage integrations or users. |
 
 Auth: Supabase email magic link or Google SSO, invite-only.
 
@@ -143,11 +149,8 @@ Next.js (Vercel) ── UI + server actions + route handlers
 | **P5 HubSpot + analytics** | Activity logging, deal creation, dashboards |
 | **P6 Agent layer** | REST API + MCP server on the service layer, Clay subroutines |
 
-## 7. Open questions (round 5)
+## 7. Design (pending)
 
-- Q1 Meetings: track bookings via Calendly or Cal.com webhook, or tag manually?
-- Q2 Email deliverability: are these primary Google Workspace mailboxes or dedicated cold domains? Does this need a warm-up tool?
-- Q3 Visibility: can members see and act on each other's senders and inboxes?
-- Q4 Design direction: dense Linear / Attio-style, or something else? Light, dark or both?
-- Q5 Default limits in 4.1: do they match your risk appetite?
-- Q6 Claude model for drafting: the top model for quality, or a cheaper one with the top model for replies only?
+- Reference: https://boat.dev for fonts, landing page and onboarding style.
+- Palette: black and white only. Greys allowed for borders and muted text (to confirm).
+- Status: boat.dev is blocked by this session's network allowlist, so it hasn't been studied yet.
