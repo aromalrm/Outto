@@ -11,7 +11,8 @@ Next.js 16 (App Router, Cache Components) · Supabase (Postgres, Auth, RLS) · U
 ## Setup
 1. `pnpm install`
 2. Copy `.env.example` to `.env.local` and fill in the Supabase and Unipile values.
-3. Apply the schema: `supabase db push` (or run `supabase/migrations/*.sql` in the SQL editor).
+3. Apply the schema: `supabase db push` (or run `supabase/migrations/*.sql` in order in the SQL editor).
+   Already applied to the Supabase project **Outto** (`kmrqqlwqbwvlsyfyplyi`, ap-south-1).
 4. In Supabase Auth, enable Email (magic link) and Google. Add `<app-url>/auth/callback` to the redirect URLs.
 5. `pnpm dev`
 

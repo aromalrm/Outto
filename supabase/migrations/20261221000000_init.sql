@@ -17,7 +17,7 @@ create type sentiment as enum ('interested', 'neutral', 'not_interested', 'ooo',
 create type suppression_reason as enum ('unsubscribed', 'complained', 'existing_customer', 'open_deal', 'not_interested', 'invalid_recipient', 'employee', 'competitor', 'recently_contacted', 'manual');
 
 -- ---------------------------------------------------------------- helpers
-create or replace function set_updated_at() returns trigger language plpgsql as $$
+create or replace function set_updated_at() returns trigger language plpgsql set search_path = public as $$
 begin new.updated_at = now(); return new; end $$;
 
 -- ---------------------------------------------------------------- users & invites
