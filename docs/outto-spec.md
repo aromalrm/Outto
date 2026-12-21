@@ -1,4 +1,4 @@
-# Outto: product spec (draft v0.2)
+# Outto: product spec (v0.3)
 
 Outto is an internal outbound tool for a small GTM team, modeled on the core of needle.app (see `needle-reference-spec.md`). The dashboard comes first. LinkedIn and email go out through Unipile. Every AI message is approved by a person before it sends.
 
@@ -24,7 +24,7 @@ Outto is an internal outbound tool for a small GTM team, modeled on the core of 
 | Visibility | Everyone sees everything. Anyone can approve or reply for any sender. |
 | Limits | Defaults in 4.1 confirmed |
 | AI models | Mid-tier Claude for first-touch drafts and sentiment, top-tier Claude for reply drafts |
-| Design | Style of boat.dev (fonts, landing page, onboarding), black and white only. Details pending (see 7). |
+| Design | boat.dev style (fonts, landing page, sign-in, onboarding) in black, white and greys. See section 7. |
 
 ## 2. Users and roles
 
@@ -149,8 +149,79 @@ Next.js (Vercel) ── UI + server actions + route handlers
 | **P5 HubSpot + analytics** | Activity logging, deal creation, dashboards |
 | **P6 Agent layer** | REST API + MCP server on the service layer, Clay subroutines |
 
-## 7. Design (pending)
+## 7. Design system (boat.dev style, monochrome)
 
-- Reference: https://boat.dev for fonts, landing page and onboarding style.
-- Palette: black and white only. Greys allowed for borders and muted text (to confirm).
-- Status: boat.dev is blocked by this session's network allowlist, so it hasn't been studied yet.
+Studied from boat.dev on 2026-12-21: its HTML, CSS and screenshots of home, pricing and sign-in. We use the same type system and layout language, but original art and copy, in monochrome.
+
+### 7.1 Type
+
+| Role | Font | Use |
+|---|---|---|
+| Display | **Funnel Display** 400/500, tracking -0.02em (-0.03em at the largest sizes) | Headlines, section titles, page titles |
+| Text | **Inter** 400/500 | Body, UI, tables, buttons |
+| Code / data | **IBM Plex Mono** 400/500 | Numbers, stats, limits ("18 / 25"), IDs, timestamps, small labels |
+| Pixel label | A bitmap or pixel mono at 10px bold (boat uses a custom "Plex Art"; we use a free pixel font) | Tiny labels inside the pixel-art scenes |
+
+All three main fonts are free on Google Fonts and load through `next/font`.
+
+### 7.2 Color
+
+| Token | Value | Use |
+|---|---|---|
+| `--ink` | `#060606` | Text, primary buttons, active tab, pixel art |
+| `--paper` | `#fefefe` | Background |
+| `--fill` | `#f2f2f2` | Inputs, secondary buttons, tab bar, demo panels |
+| `--line` | `#e0e0e0` | Hairline dividers, table rules |
+| `--muted` | `#9e9e9e` / `#6b6b6b` | Secondary text, placeholders |
+
+There is no accent color. Status is shown with weight, filled versus outlined badges, and mono labels (e.g. `INTERESTED` as a filled ink badge, `NEUTRAL` as an outlined badge).
+
+### 7.3 Shape and components
+- **Radius 0** everywhere: square buttons, inputs, cards and tabs. Only avatars and dots are round.
+- Primary button: an ink fill with paper text, optional trailing arrow (`Dashboard ->`). Secondary button: a `--fill` background with no border.
+- Links are underlined text, with a trailing arrow on "see more" style links.
+- Inputs are flat `--fill` blocks with no border and a placeholder like "e.g. you@company.com".
+- Segmented tabs: a grey bar with the active segment in ink (boat's macOS / Linux / Windows switch).
+- Tables: no outer border, hairline row rules, a rank or number column, and right-aligned mono numbers. The highlighted row is in bold ink with a small pixel icon (boat's benchmark table).
+- Cards: an image or illustration on top, a caption bar below (label on the left, action link with an icon on the right), then a display-font title and short body.
+- Dense but airy: a 12-column grid, about 1200px content width, generous section spacing, and full-bleed grey bands for alternating sections.
+
+### 7.4 Illustration
+- Original **B&W dithered pixel-art scenes** in the same technique, never boat's art. Proposed theme: paper planes or messages flying over a pixel horizon, or a lighthouse sending signals (outreach). Open to change.
+- The hero scene is full-bleed under the headline and dithers into white at the bottom.
+- Small scenes in the feature cards each show a tiny product moment: a queue of drafts, an inbox, a sequence.
+
+### 7.5 Landing page (`/`, full marketing-style)
+1. **Nav:** logo on the left; Docs, Changelog and Sign in links plus a `Dashboard ->` button on the right. The nav sits over the hero art.
+2. **Hero:** a Funnel Display H1 of about 64px over two lines (e.g. "Outbound that sounds like you, at team scale"), a two-line subhead, a mono command / CTA block, a sign-in button, and a pixel-art scene below.
+3. **Three feature cards:** Find leads · Write with AI, approve every message · One inbox for LinkedIn and email.
+4. **"How it works" interactive demo:** a split panel in the boat "Step 1 of 3" style. A grey panel on the left with steps and a `Run` button; an ink pixel panel on the right animating the campaign (build list → draft → approve → send), with a mono status bar.
+5. **Stats or table band** (grey): a sample campaign funnel table with right-aligned mono numbers.
+6. **Safety section:** limits, warm-up, suppressions, shown as a mono meter ("Invites today 18 / 20").
+7. **Final CTA:** "Set sail"-style closer with its own copy, plus a pixel scene.
+8. **Footer:** minimal links.
+
+### 7.6 Sign-in (`/sign-in`)
+- Centered column about 384px wide: logo, "Sign in to Outto" in Funnel Display, then `Continue with Google` (ink primary), an "or" divider, an email input, and `Continue with email` (magic link, grey).
+- A muted footnote below. Invite-only: unknown emails see "Ask an admin for an invite".
+
+### 7.7 Onboarding wizard (first sign-in)
+The layout follows boat's demo panel: steps on the left, a pixel illustration on the right, "Step N of 4" in mono at the top, and `Skip for now` as a link.
+
+| Step | Content |
+|---|---|
+| 1 Profile | Name, timezone, role (admin set) |
+| 2 Connect LinkedIn | Unipile hosted link → status check → shows daily limits and the warm-up plan |
+| 3 Connect mailbox | Gmail / Outlook via Unipile → signature import |
+| 4 Integrations and first leads | Slack alerts (admin), HubSpot status, import a CSV or paste a Sales Nav URL |
+
+When done, the user lands on the dashboard with a "Create your first campaign ->" prompt.
+
+### 7.8 App shell (dashboard)
+- Left sidebar: Home, Leads, Campaigns, Approvals (count), Inbox (count), Senders, Settings. Inter 14px, active item in ink and bold.
+- Page header in Funnel Display at 28–32px. Dense tables in Inter 13–14px with mono numbers.
+- Same tokens and radius 0. Light mode only (white base), per the B&W direction.
+
+## 8. Open questions
+- Hero illustration theme (7.4): paper planes, lighthouse, or something else?
+- Product name and logo: keep "Outto" with a pixel logomark?
