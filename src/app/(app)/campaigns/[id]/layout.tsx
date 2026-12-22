@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { getCampaign } from "@/lib/services/campaigns";
 import { CampaignTabs, TabLinks } from "@/components/campaigns/tabs";
+import { CampaignControls } from "@/components/campaigns/controls";
 
 export default async function CampaignLayout({ params, children }: { params: Promise<{ id: string }>; children: React.ReactNode }) {
   const { id } = await params;
@@ -21,6 +22,7 @@ export default async function CampaignLayout({ params, children }: { params: Pro
           {c.name}
           <Badge tone={c.status === "active" ? "solid" : c.status === "paused" ? "outline" : "muted"}>{c.status}</Badge>
         </h1>
+        <CampaignControls id={c.id} status={c.status} />
       </div>
       <Suspense fallback={<TabLinks base={base} path="" />}>
         <CampaignTabs base={base} />

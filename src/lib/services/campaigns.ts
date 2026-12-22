@@ -69,3 +69,42 @@ export async function listSendersForPicker() {
       "Teammate") as string,
   }));
 }
+
+export type EnrollmentRow = {
+  id: string;
+  status: string;
+  current_step: number;
+  next_run_at: string | null;
+  stop_reason: string | null;
+  step_entered_at: string;
+  lead: { id: string; full_name: string | null; title: string | null; company: { name: string | null } | null } | null;
+  sender_id: string | null;
+  email_sender_id: string | null;
+};
+
+export async function listEnrollments(campaignId: string, opts: { status?: string; page?: number }) {
+  const supabase = await createClient();
+  const page = Math.max(1, opts.page ?? 1);
+  const size = 100;
+  let q = supabase
+    .from("enrollments")
+    .select("id, status, current_step, next_run_at, stop_reason, step_entered_at, sender_id, email_sender_id, lead:leads(id, full_name, title, company:companies(name))", { count: "exact" })
+    .eq("campaign_id", campaignId)
+    .order("created_at", { ascending: false })
+    .range((page - 1) * size, page * size - 1);
+  if (opts.status === "live") q = q.in("status", ["active", "waiting"]);
+  else if (opts.status) q = q.eq("status", opts.status);
+  const [{ data, count }, { data: all }] = await Promise.all([
+    q,
+    supabase.from("enrollments").select("status").eq("campaign_id", campaignId).limit(50000),
+  ]);
+  const counts = { total: 0, live: 0, completed: 0, stopped: 0, failed: 0 };
+  for (const e of all ?? []) {
+    counts.total++;
+    if (e.status === "active" || e.status === "waiting") counts.live++;
+    else if (e.status === "completed") counts.completed++;
+    else if (e.status === "failed") counts.failed++;
+    else counts.stopped++;
+  }
+  return { rows: (data ?? []) as unknown as EnrollmentRow[], total: count ?? 0, page, pages: Math.max(1, Math.ceil((count ?? 0) / size)), counts };
+}
