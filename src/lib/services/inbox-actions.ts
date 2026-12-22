@@ -11,7 +11,7 @@ import { draftReply } from "@/lib/inbox/process";
 import { recordSent } from "@/lib/inbox/ingest";
 import { MAYBE_SENT } from "@/lib/inbox/parse";
 import { replySubject, textToHtml } from "@/lib/scheduler/pure";
-import { UnipileError, sendChatMessage, sendEmail } from "@/lib/unipile";
+import { UnipileError, definitelyNotSent, sendChatMessage, sendEmail } from "@/lib/unipile";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -24,10 +24,6 @@ function needAdmin(): string | null {
 
 /** Approves the reply (edited or not) and sends it now through the conversation's sender. */
 /** A Unipile 4xx means the request was refused, so nothing went out. Timeouts, network errors and 5xx are unknown. */
-function definitelyNotSent(err: unknown) {
-  return err instanceof UnipileError && (err.status === 0 || (err.status >= 400 && err.status < 500));
-}
-
 export async function sendReply(input: { conversationId: string; draftId?: string | null; body: string }): Promise<Result<{ warning?: string }>> {
   const me = await requireUser();
   const v = z.object({ conversationId: Id, draftId: Id.nullish(), body: z.string().trim().min(1, "Write a reply first.").max(LINKEDIN_MAX) }).safeParse(input);

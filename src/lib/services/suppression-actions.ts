@@ -20,11 +20,16 @@ export async function addSuppressions(_: AddState, form: FormData): Promise<AddS
 
   const supabase = await createClient();
   // skip ones that already have a live suppression with the same value
-  const { data: existing } = await supabase
-    .from("suppressions")
-    .select("email, domain, linkedin_url")
-    .or("expires_at.is.null,expires_at.gt." + new Date().toISOString());
-  const have = new Set((existing ?? []).flatMap((s) => [s.email, s.domain, s.linkedin_url].filter(Boolean).map(String)));
+  // look up only the values being added (a full read stops at 1,000 rows)
+  const have = new Set<string>();
+  const live = "expires_at.is.null,expires_at.gt." + new Date().toISOString();
+  for (const col of ["email", "domain", "linkedin_url"] as const) {
+    const values = targets.map((t) => (t as Record<string, string | undefined>)[col]).filter((v): v is string => !!v);
+    for (let i = 0; i < values.length; i += 200) {
+      const { data } = await supabase.from("suppressions").select(col).in(col, values.slice(i, i + 200)).or(live);
+      for (const row of (data ?? []) as Record<string, string | null>[]) if (row[col]) have.add(row[col]!);
+    }
+  }
   const fresh = targets.filter((t) => !have.has(Object.values(t)[0]));
 
   const expires_at = days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : null;

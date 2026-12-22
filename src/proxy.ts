@@ -9,6 +9,8 @@ function isPublic(pathname: string) {
 }
 
 export async function proxy(request: NextRequest) {
+  // webhooks, schedules, the API and MCP authenticate themselves: skip the session refresh
+  if (request.nextUrl.pathname.startsWith("/api/") && isPublic(request.nextUrl.pathname)) return NextResponse.next();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) {

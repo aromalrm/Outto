@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { allRows } from "@/lib/supabase/pages";
 import { getCampaign, listSendersForPicker } from "@/lib/services/campaigns";
 import { buildSeats, channelsNeeded } from "@/lib/campaigns/engine";
 import { validateSequence } from "@/lib/campaigns/steps";
@@ -19,8 +20,8 @@ export async function enrollList(_: EnrollState, form: FormData): Promise<Enroll
   const listId = z.uuid().safeParse(form.get("list_id"));
   if (!listId.success) return { error: "Pick a list." };
   const supabase = await createClient();
-  const { data: members } = await supabase.from("lead_list_members").select("lead_id").eq("list_id", listId.data).limit(5000);
-  const ids = (members ?? []).map((m) => m.lead_id as string);
+  const members = await allRows((from, to) => supabase.from("lead_list_members").select("lead_id").eq("list_id", listId.data).order("lead_id").range(from, to), 20_000);
+  const ids = members.map((m) => m.lead_id as string);
   if (!ids.length) return { error: "That list is empty." };
 
   // with HubSpot sync on, customers and people in open deals are suppressed before they're enrolled
@@ -30,8 +31,8 @@ export async function enrollList(_: EnrollState, form: FormData): Promise<Enroll
     if (hs?.enabled) {
       try {
         // people already in this campaign were checked when they were added
-        const { data: already } = await supabase.from("enrollments").select("lead_id").eq("campaign_id", campaignId).limit(20000);
-        const inCampaign = new Set((already ?? []).map((e) => e.lead_id as string));
+        const already = await allRows((from, to) => supabase.from("enrollments").select("lead_id").eq("campaign_id", campaignId).order("id").range(from, to));
+        const inCampaign = new Set(already.map((e) => e.lead_id as string));
         const fresh = ids.filter((id) => !inCampaign.has(id));
         if (fresh.length) hubspot = (await runHubspotCheck(supabase, fresh, user.id)).suppressedLeadIds.length;
       } catch (e) {

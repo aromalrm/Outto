@@ -6,6 +6,7 @@ import { leadVars, renderTemplate } from "@/lib/campaigns/template";
 import { DEFAULT_WINDOW, inWindow, periodStarts, type SendingWindow } from "@/lib/campaigns/window";
 import {
   UnipileError,
+  definitelyNotSent,
   getLinkedinProfile,
   listLinkedinRelations,
   sendEmail,
@@ -106,9 +107,18 @@ async function syncConnections(db: Db, now: Date, report: TickReport) {
     await db.from("sender_accounts").update({ last_synced_at: now.toISOString() }).eq("id", s.id);
     if (!waiting?.length) continue;
     try {
-      const rel = await listLinkedinRelations(s.unipile_account_id!, 100);
-      const ids = new Set(rel.items.map((r) => r.member_id).filter(Boolean));
-      const pubs = new Set(rel.items.map((r) => (r.public_identifier ?? publicIdFromUrl(r.public_profile_url))?.toLowerCase()).filter(Boolean));
+      // newest connections first; read more pages while there are many invites waiting
+      const items: Awaited<ReturnType<typeof listLinkedinRelations>>["items"] = [];
+      let cursor: string | null | undefined;
+      const pages = waiting.length > 100 ? 5 : 2;
+      for (let page = 0; page < pages; page++) {
+        const rel = await listLinkedinRelations(s.unipile_account_id!, 100, cursor);
+        items.push(...rel.items);
+        cursor = rel.cursor;
+        if (!cursor) break;
+      }
+      const ids = new Set(items.map((r) => r.member_id).filter(Boolean));
+      const pubs = new Set(items.map((r) => (r.public_identifier ?? publicIdFromUrl(r.public_profile_url))?.toLowerCase()).filter(Boolean));
       for (const e of waiting) {
         const lead = e.lead as unknown as { linkedin_provider_id: string | null; linkedin_url: string | null } | null;
         const pub = publicIdFromUrl(lead?.linkedin_url)?.toLowerCase();
@@ -307,14 +317,12 @@ type Sender = {
 type Task = { id: string; enrollment_id: string | null; draft_id: string | null; sender_id: string; action: string; payload: { step_id?: string; step_index?: number }; attempts: number };
 
 async function executeTasks(db: Db, now: Date, deadline: number, report: TickReport) {
-  const { data: due } = await db.from("tasks").select("sender_id").eq("status", "queued").lte("run_at", now.toISOString()).limit(1000);
-  const senderIds = [...new Set((due ?? []).map((t) => t.sender_id))];
-  if (!senderIds.length) return;
+  // every healthy sender gets a turn; claim_task returns nothing when one has no task it may run now
   const { data: senders } = await db
     .from("sender_accounts")
     .select("id, channel, unipile_account_id, limits, warmup_started_at, timezone, sending_window, min_gap_seconds, max_gap_seconds, signature")
-    .in("id", senderIds)
-    .eq("status", "ok");
+    .eq("status", "ok")
+    .not("unipile_account_id", "is", null);
 
   for (const s of (senders ?? []) as Sender[]) {
     if (Date.now() > deadline) break;
@@ -339,6 +347,14 @@ async function executeTasks(db: Db, now: Date, deadline: number, report: TickRep
 
 async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
   const now = new Date();
+  // where a failure happened: before the send (safe to retry), during it (it may have gone out) or after it
+  let phase = "before" as "before" | "sending" | "sent";
+  const send = async <T,>(fn: () => Promise<T>) => {
+    phase = "sending";
+    const r = await fn();
+    phase = "sent";
+    return r;
+  };
   try {
     if (!sender.unipile_account_id) throw new Error("sender has no Unipile account");
     const [{ data: e }, { data: draft }] = await Promise.all([
@@ -349,6 +365,12 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
     const { data: leadRow } = await db.from("leads").select(LEAD_COLS).eq("id", e.lead_id).single();
     const lead = leadRow as unknown as Lead | null;
     if (!lead) throw new Error("lead missing");
+    // suppressed since this was queued (the suppression trigger normally stops the sequence first)
+    if ((await db.rpc("lead_is_suppressed", { p_lead: lead.id })).data === true) {
+      await db.from("tasks").update({ status: "cancelled", error: "Lead is suppressed" }).eq("id", task.id);
+      await db.from("enrollments").update({ status: "stopped", stop_reason: "suppressed" }).eq("id", e.id).in("status", ["active", "waiting"]);
+      return;
+    }
     const acc = sender.unipile_account_id;
     const result: Record<string, unknown> = {};
 
@@ -380,14 +402,14 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
           result.skipped = "already_connected";
           break;
         }
-        const r = await sendLinkedinInvite(acc, lead.linkedin_provider_id!, draft?.body || null);
+        const r = await send(() => sendLinkedinInvite(acc, lead.linkedin_provider_id!, draft?.body || null));
         result.invitation_id = r.invitation_id;
         break;
       }
       case "message": {
         if (!lead.linkedin_provider_id) await resolve();
         if (!draft?.body) throw new Error("no approved message");
-        const r = await sendLinkedinMessage(acc, lead.linkedin_provider_id!, draft.body);
+        const r = await send(() => sendLinkedinMessage(acc, lead.linkedin_provider_id!, draft.body));
         result.chat_id = r.chat_id;
         if (r.chat_id) {
           await recordSent(db, { senderId: sender.id, leadId: lead.id, channel: "linkedin", chatKey: r.chat_id, providerMessageId: r.message_id ?? null, body: draft.body }).catch(
@@ -406,14 +428,16 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         // replying in a thread: the subject must match it, or mail clients split the conversation
         let subject = draft.subject || "(no subject)";
         if (replyTo && !/^\s*re\s*:/i.test(subject)) subject = replySubject((await threadSubject(db, e.id)) ?? subject);
-        const r = await sendEmail({
-          accountId: acc,
-          to: { email: lead.email, name: lead.full_name },
-          subject,
-          html: textToHtml(draft.body, sender.signature),
-          replyTo,
-          trackingKey: task.id,
-        });
+        const r = await send(() =>
+          sendEmail({
+            accountId: acc,
+            to: { email: lead.email!, name: lead.full_name },
+            subject,
+            html: textToHtml(draft.body, sender.signature),
+            replyTo,
+            trackingKey: task.id,
+          }),
+        );
         result.tracking_id = r.tracking_id;
         await recordSent(db, {
           senderId: sender.id,
@@ -451,7 +475,24 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
     report.executed++;
   } catch (err) {
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
-    // 4xx from Unipile other than rate limits won't succeed on retry
+    report.errors.push(`task ${task.id}: ${message}`);
+    if (phase === "sent") {
+      // it went out; only the bookkeeping after it failed. Never send it again.
+      await db.from("tasks").update({ status: "done", done_at: now.toISOString(), error: message }).eq("id", task.id);
+      if (task.draft_id) await db.from("drafts").update({ status: "sent" }).eq("id", task.draft_id);
+      return;
+    }
+    if (phase === "sending" && task.action !== "invite" && !definitelyNotSent(err)) {
+      // a timeout or 5xx mid-send: it may have reached the lead, so a person checks before anything else goes out
+      const where = task.action === "email" ? "the mailbox's Sent folder" : "the LinkedIn chat";
+      const why = `May have been sent: the send failed before Unipile confirmed it (${message.slice(0, 200)}). Check ${where} before sending again.`;
+      await db.from("tasks").update({ status: "failed", error: why }).eq("id", task.id);
+      if (task.draft_id) await db.from("drafts").update({ status: "failed", error: why }).eq("id", task.draft_id);
+      if (task.enrollment_id) await db.from("enrollments").update({ status: "failed", stop_reason: "send_interrupted" }).eq("id", task.enrollment_id);
+      report.failed++;
+      return;
+    }
+    // 4xx from Unipile other than rate limits won't succeed on retry (a repeated invite is refused, so invites retry)
     const permanent = err instanceof UnipileError && err.status >= 400 && err.status < 500 && err.status !== 429;
     if (permanent || task.attempts >= MAX_ATTEMPTS) {
       await db.from("tasks").update({ status: "failed", error: message }).eq("id", task.id);
@@ -464,7 +505,6 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         .update({ status: "queued", done_at: null, error: message, run_at: new Date(now.getTime() + retryDelayMinutes(task.attempts) * 60_000).toISOString() })
         .eq("id", task.id);
     }
-    report.errors.push(`task ${task.id}: ${message}`);
   }
 }
 

@@ -9,15 +9,16 @@ export async function listCampaigns() {
   const supabase = await createClient();
   const [{ data: campaigns }, { data: enr }] = await Promise.all([
     supabase.from("campaigns").select("id, name, status, sender_ids, launched_at, created_at, owner:users(full_name)").neq("status", "archived").order("created_at", { ascending: false }),
-    supabase.from("enrollments").select("campaign_id, status").limit(50000),
+    supabase.rpc("enrollment_counts", {}),
   ]);
   const stats = new Map<string, { total: number; live: number; completed: number; stopped: number }>();
-  for (const e of enr ?? []) {
+  for (const e of (enr ?? []) as { campaign_id: string; status: string; n: number }[]) {
     const s = stats.get(e.campaign_id) ?? { total: 0, live: 0, completed: 0, stopped: 0 };
-    s.total++;
-    if (e.status === "active" || e.status === "waiting") s.live++;
-    else if (e.status === "completed") s.completed++;
-    else s.stopped++;
+    const n = Number(e.n);
+    s.total += n;
+    if (e.status === "active" || e.status === "waiting") s.live += n;
+    else if (e.status === "completed") s.completed += n;
+    else s.stopped += n;
     stats.set(e.campaign_id, s);
   }
   return (campaigns ?? []).map((c) => ({
@@ -96,15 +97,16 @@ export async function listEnrollments(campaignId: string, opts: { status?: strin
   else if (opts.status) q = q.eq("status", opts.status);
   const [{ data, count }, { data: all }] = await Promise.all([
     q,
-    supabase.from("enrollments").select("status").eq("campaign_id", campaignId).limit(50000),
+    supabase.rpc("enrollment_counts", { p_campaign: campaignId }),
   ]);
   const counts = { total: 0, live: 0, completed: 0, stopped: 0, failed: 0 };
-  for (const e of all ?? []) {
-    counts.total++;
-    if (e.status === "active" || e.status === "waiting") counts.live++;
-    else if (e.status === "completed") counts.completed++;
-    else if (e.status === "failed") counts.failed++;
-    else counts.stopped++;
+  for (const e of (all ?? []) as { status: string; n: number }[]) {
+    const n = Number(e.n);
+    counts.total += n;
+    if (e.status === "active" || e.status === "waiting") counts.live += n;
+    else if (e.status === "completed") counts.completed += n;
+    else if (e.status === "failed") counts.failed += n;
+    else counts.stopped += n;
   }
   return { rows: (data ?? []) as unknown as EnrollmentRow[], total: count ?? 0, page, pages: Math.max(1, Math.ceil((count ?? 0) / size)), counts };
 }

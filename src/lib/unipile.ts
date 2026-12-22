@@ -9,6 +9,16 @@ export class UnipileError extends Error {
   }
 }
 
+/**
+ * True when a failed send certainly didn't go out: Outto refused it, or Unipile answered with a
+ * client error. Timeouts, dropped connections and 5xx answers may have sent it.
+ */
+export function definitelyNotSent(err: unknown) {
+  return err instanceof UnipileError && (err.status === 0 || (err.status >= 400 && err.status < 500));
+}
+
+const TIMEOUT_MS = 60_000;
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!unipileConfigured) throw new UnipileError(0, "Unipile is not configured (UNIPILE_DSN, UNIPILE_API_KEY).");
   const res = await fetch(`${env.unipileDsn.replace(/\/$/, "")}/api/v1${path}`, {
@@ -21,6 +31,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init.headers,
     },
     cache: "no-store",
+    // a hung request would otherwise hold the whole tick until the function is killed
+    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -165,8 +177,9 @@ export function sendEmail(opts: {
 export type UnipileRelation = { member_id?: string; public_identifier?: string; public_profile_url?: string; created_at?: number | string };
 
 /** Most recent first-degree connections. */
-export function listLinkedinRelations(accountId: string, limit = 100) {
+export function listLinkedinRelations(accountId: string, limit = 100, cursor?: string | null) {
   const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
+  if (cursor) q.set("cursor", cursor);
   return call<{ items: UnipileRelation[]; cursor?: string | null }>(`/users/relations?${q}`);
 }
 

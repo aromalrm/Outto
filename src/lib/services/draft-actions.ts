@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { allRows } from "@/lib/supabase/pages";
 import { checkDraft } from "@/lib/ai/context";
 import { DraftGenerationError } from "@/lib/ai/claude";
 import { generateStepDraft } from "@/lib/ai/drafts";
@@ -126,15 +127,20 @@ export async function approveAllForCampaign(form: FormData) {
   const user = await requireUser();
   const campaignId = Id.parse(form.get("campaign_id"));
   const supabase = await createClient();
-  const { data: drafts } = await supabase
-    .from("drafts")
-    .select("id, body, subject, step:campaign_steps(type), enrollment:enrollments!inner(campaign_id)")
-    .eq("kind", "step")
-    .eq("status", "awaiting_review")
-    .eq("enrollment.campaign_id", campaignId)
-    .limit(2000);
+  const drafts = await allRows(
+    (from, to) =>
+      supabase
+        .from("drafts")
+        .select("id, body, subject, step:campaign_steps(type), enrollment:enrollments!inner(campaign_id)")
+        .eq("kind", "step")
+        .eq("status", "awaiting_review")
+        .eq("enrollment.campaign_id", campaignId)
+        .order("id")
+        .range(from, to),
+    20_000,
+  );
   // drafts with problems stay in the queue for a person to fix
-  const ok = (drafts ?? [])
+  const ok = drafts
     .filter((d) => {
       const type = (d.step as unknown as { type: string } | null)?.type;
       return !(type === "invite" || type === "message" || type === "email") || !checkDraft(type, d.body, d.subject).length;
