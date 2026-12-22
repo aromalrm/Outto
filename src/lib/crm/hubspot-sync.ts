@@ -6,8 +6,9 @@ import {
   contactsWithOpenDeals,
   createContact,
   createDeal,
-  createEmail,
-  createNote,
+  createEmail as createEmailOnce,
+  createNote as createNoteOnce,
+  findEngagement,
   getContact,
   hubspotContactsByEmail,
   hubspotContactsByName,
@@ -87,7 +88,16 @@ async function draftFor(db: Db, ev: Event) {
 }
 
 /** Logs one activity event on HubSpot. Returns what was created, or a reason it was skipped. */
-async function syncEvent(db: Db, ev: Event, lead: Lead, settings: HubspotSettings): Promise<{ skipped?: string; [k: string]: unknown }> {
+async function syncEvent(db: Db, ev: Event, lead: Lead, settings: HubspotSettings, retry = false): Promise<{ skipped?: string; [k: string]: unknown }> {
+  // on a retry the earlier attempt may have created it before timing out
+  const createNote = async (o: Parameters<typeof createNoteOnce>[0]) => {
+    const found = retry ? await findEngagement("notes", o.contactId, o.at) : null;
+    return found ? { id: found } : createNoteOnce(o);
+  };
+  const createEmail = async (o: Parameters<typeof createEmailOnce>[0]) => {
+    const found = retry ? await findEngagement("emails", o.contactId, o.at) : null;
+    return found ? { id: found } : createEmailOnce(o);
+  };
   const contact = await ensureContact(db, lead, settings);
   if ("skip" in contact) return { skipped: contact.skip };
   const contactId = contact.id;
@@ -244,7 +254,7 @@ export async function runHubspotSync(db: Db, deadline: number): Promise<HubspotS
           report.skipped++;
           continue;
         }
-        const result = await syncEvent(db, ev as Event, lead as unknown as Lead, settings);
+        const result = await syncEvent(db, ev as Event, lead as unknown as Lead, settings, job.attempts > 1);
         const skipped = typeof result.skipped === "string";
         await db
           .from("hubspot_sync")

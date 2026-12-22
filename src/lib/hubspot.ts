@@ -80,6 +80,33 @@ const toContact = (contactId: string, typeId: number) => [
   { to: { id: contactId }, types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId: typeId }] },
 ];
 
+/**
+ * An engagement already on the contact at exactly this time: after a timeout the first create may
+ * have gone through, so a retry looks before creating another. Null when none, or the search fails.
+ */
+export async function findEngagement(kind: "notes" | "emails", contactId: string, at: string): Promise<string | null> {
+  try {
+    const r = await call<{ results?: Obj[] }>(`/crm/v3/objects/${kind}/search`, {
+      method: "POST",
+      body: JSON.stringify({
+        filterGroups: [
+          {
+            filters: [
+              { propertyName: "associations.contact", operator: "EQ", value: contactId },
+              { propertyName: "hs_timestamp", operator: "EQ", value: String(new Date(at).getTime()) },
+            ],
+          },
+        ],
+        properties: ["hs_timestamp"],
+        limit: 1,
+      }),
+    });
+    return r.results?.[0]?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** A note on the contact's timeline (LinkedIn activity, meetings). `html` is the note body. */
 export function createNote(o: { contactId: string; html: string; at: string }) {
   return call<Obj>("/crm/v3/objects/notes", {

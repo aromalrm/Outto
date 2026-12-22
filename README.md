@@ -53,7 +53,7 @@ Only messages a lead sends after joining a campaign count as replies. Older chat
 
 If a send fails in a way where it might still have gone out (a timeout or lost connection, not a refusal from Unipile), the reply is marked "may have been sent" and Outto asks before sending it again. When the next sync finds the message in LinkedIn or the mailbox, the reply is marked sent.
 
-Replies are approved in the inbox and sent right away through the thread's sender: LinkedIn in the same chat, email in the same thread with "Re:". Answering a lead directly in LinkedIn or Gmail marks the thread as answered and drops the waiting draft.
+Replies are approved in the inbox and sent right away through the thread's sender: LinkedIn in the same chat, email in the same thread with "Re:". Answering a lead directly in LinkedIn or Gmail marks the thread as answered and drops the waiting draft. Messaging a lead yourself outside Outto, even before they reply, also stops their sequence, so automated follow-ups don't talk over you.
 
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
 
@@ -65,10 +65,21 @@ Set `HUBSPOT_ACCESS_TOKEN` (a private app token with contacts, companies, deals 
 - **Interested:** labelling a reply interested sets the contact's lead status (default In progress), but only from an empty, New, Open, Attempted to contact or Bad timing status, so a rep's progress is never undone. It can also create a deal in the pipeline and stage you choose; if the contact already has an open deal, Outto links that one instead.
 
 ## Meetings
-Mark a thread booked in the inbox, or let Calendly or Cal.com do it. Set `BOOKING_WEBHOOK_SECRET` (16+ characters) and create a webhook in either tool, signed with that secret, pointing at the URL shown in **Settings** (`/api/webhooks/calendly` or `/api/webhooks/cal-com`). When an attendee's email matches a lead, Outto marks them booked, stops their sequence and logs it to HubSpot. Reschedules replace the earlier booking without logging a second meeting; cancellations clear the tag if nothing else is booked, and a cancelled booking stays cancelled even if its webhook arrives again. Marking a thread booked by hand also stops the lead's sequence.
+Mark a thread booked in the inbox, or let Calendly or Cal.com do it. Set `BOOKING_WEBHOOK_SECRET` (16+ characters), then:
+
+- **Cal.com:** Settings → Developer → Webhooks → New. Subscriber URL `https://<app>/api/webhooks/cal-com`, secret `BOOKING_WEBHOOK_SECRET`, events Booking created, rescheduled and cancelled.
+- **Calendly** has no webhook screen; create one with its API (paid plan, personal access token from Integrations → API & webhooks). Look up your organization with `GET https://api.calendly.com/users/me` (`current_organization`), then:
+
+```bash
+curl -X POST https://api.calendly.com/webhook_subscriptions \
+  -H "Authorization: Bearer $CALENDLY_TOKEN" -H "Content-Type: application/json" \
+  -d '{"url":"https://<app>/api/webhooks/calendly","events":["invitee.created","invitee.canceled"],"organization":"<current_organization>","scope":"organization","signing_key":"<BOOKING_WEBHOOK_SECRET>"}'
+```
+
+The URLs are also shown in **Settings**. When an attendee's email matches a lead, Outto marks them booked, stops their sequence and logs it to HubSpot. Reschedules replace the earlier booking without logging a second meeting; cancellations clear the tag if nothing else is booked, and a cancelled booking stays cancelled even if its webhook arrives again. Marking a thread booked by hand also stops the lead's sequence.
 
 ## Analytics
-**Analytics** shows team totals for 7, 30 or 90 days; per campaign, invite acceptance and reply, interested and meeting rates of the people contacted; per step, how many reached it and where they stopped; and per sender, today's usage against the daily cap.
+**Analytics** shows team totals for 7, 30 or 90 days; per campaign, invite acceptance and reply, interested and meeting rates of the people contacted; per step, how many reached it and where they stopped; and per sender, today's usage against the daily cap. Out-of-office auto-replies aren't counted as replies; opt-outs are. For wait and branch steps, "reached" is estimated from position.
 
 ## API and MCP
 Create a key in **Settings → API keys** (shown once; revoke any time). A key acts as the person who made it, as long as they're an active member, and needs `SUPABASE_SECRET_KEY` on the server.
