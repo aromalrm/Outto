@@ -5,6 +5,11 @@
       "schedule": "* * * * *",
       "path": "/api/cron/tick",
       "requestMethod": "POST"
+    },
+    "outto-drafts": {
+      "schedule": "* * * * *",
+      "path": "/api/cron/drafts",
+      "requestMethod": "POST"
     }
   }
 }

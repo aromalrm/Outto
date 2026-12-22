@@ -125,6 +125,27 @@ async function syncConnections(db: Db, now: Date, report: TickReport) {
 
 // ---------------------------------------------------------------- 2. advance enrollments
 
+const DRAFT_AHEAD_MS = 24 * 3_600_000;
+
+/** Inserts the draft for a content step: rendered now for templates, pending for AI. One per enrollment step. */
+async function createStepDraft(db: Db, enrollmentId: string, step: Step, lead: Lead, owner: { full_name: string | null } | undefined, dueAt: Date) {
+  const content = stepContent(step)!;
+  let draft: Record<string, unknown>;
+  if (content.content.mode === "template") {
+    const vars = leadVars(lead, owner);
+    const body = renderTemplate(content.content.template, vars);
+    const subject = content.subject !== undefined ? renderTemplate(content.subject, vars) : null;
+    const missing = [...new Set([...body.missing, ...(subject?.missing ?? [])])];
+    if (missing.length) return { created: false, missing };
+    draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars } };
+  } else {
+    draft = { body: "", subject: null, status: "pending_generation", ai_context_snapshot: { mode: "ai", prompt: content.content.prompt } };
+  }
+  const { error } = await db.from("drafts").insert({ kind: "step", enrollment_id: enrollmentId, step_id: step.id, due_at: dueAt.toISOString(), ...draft });
+  if (error && !isDup(error)) throw new Error(error.message);
+  return { created: !error, missing: null };
+}
+
 async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
   const { data, error } = await db.rpc("claim_due_enrollments", { p_limit: 200 });
   if (error) return void report.errors.push(`claim enrollments: ${error.message}`);
@@ -162,6 +183,20 @@ async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
       }
       if (r.move.type === "sleep") {
         await db.from("enrollments").update({ ...base, next_run_at: r.move.until.toISOString() }).eq("id", e.id);
+        // Draft ahead: when a plain wait ends within 24h and leads straight into a message, write it now
+        // so it can be reviewed before it is due. Branches and connection checks are left to run on time.
+        const until = r.move.until;
+        if (seq[r.index]?.type === "wait" && until.getTime() - now.getTime() <= DRAFT_AHEAD_MS) {
+          const ahead = settle(seq, r.index, r.enteredAt, facts, until);
+          if (ahead.move.type === "act" && ahead.index === r.index + 1 && stepContent(ahead.move.step)) {
+            const s2 = ahead.move.step;
+            const sid = s2.type === "email" ? e.email_sender_id : e.sender_id;
+            if (sid) {
+              const made = await createStepDraft(db, e.id, s2, lead, owners.get(sid), until);
+              if (made.created) report.drafts++;
+            }
+          }
+        }
         continue;
       }
       if (r.move.type !== "act") continue;
@@ -176,25 +211,12 @@ async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
       const payload = { step_id: step.id, step_index: r.index };
 
       if (content) {
-        let draft: Record<string, unknown>;
-        if (content.content.mode === "template") {
-          const vars = leadVars(lead, owners.get(senderId));
-          const body = renderTemplate(content.content.template, vars);
-          const subject = content.subject !== undefined ? renderTemplate(content.subject, vars) : null;
-          const missing = [...new Set([...body.missing, ...(subject?.missing ?? [])])];
-          if (missing.length) {
-            await db.from("enrollments").update({ ...base, status: "stopped", stop_reason: `missing_${missing.join("_")}` }).eq("id", e.id);
-            continue;
-          }
-          draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars } };
-        } else {
-          draft = { body: "", subject: null, status: "pending_generation", ai_context_snapshot: { mode: "ai", prompt: content.content.prompt } };
+        const made = await createStepDraft(db, e.id, step, lead, owners.get(senderId), now);
+        if (made.missing) {
+          await db.from("enrollments").update({ ...base, status: "stopped", stop_reason: `missing_${made.missing.join("_")}` }).eq("id", e.id);
+          continue;
         }
-        const { error: dErr } = await db
-          .from("drafts")
-          .insert({ kind: "step", enrollment_id: e.id, step_id: step.id, due_at: now.toISOString(), ...draft });
-        if (dErr && !isDup(dErr)) throw new Error(dErr.message);
-        if (!dErr) report.drafts++;
+        if (made.created) report.drafts++;
       } else {
         const action = step.type === "view_profile" ? "view_profile" : "invite";
         const { error: tErr } = await db.from("tasks").insert({
@@ -220,7 +242,7 @@ async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
 async function queueApprovedDrafts(db: Db, now: Date, report: TickReport) {
   const { data: drafts } = await db
     .from("drafts")
-    .select("id, step_id, enrollment:enrollments(id, campaign_id, sender_id, email_sender_id, status)")
+    .select("id, step_id, due_at, enrollment:enrollments(id, campaign_id, sender_id, email_sender_id, status)")
     .eq("kind", "step")
     .eq("status", "approved")
     .limit(200);
@@ -250,7 +272,8 @@ async function queueApprovedDrafts(db: Db, now: Date, report: TickReport) {
       action,
       payload: { step_id: step.id, step_index: index },
       idempotency_key: `${e.id}:${step.id}`,
-      run_at: now.toISOString(),
+      // drafted ahead: hold until the step is due
+      run_at: new Date(Math.max(now.getTime(), d.due_at ? new Date(d.due_at).getTime() : 0)).toISOString(),
     });
     if (error && !isDup(error)) {
       report.errors.push(`draft ${d.id}: ${error.message}`);

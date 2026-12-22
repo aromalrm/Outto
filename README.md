@@ -17,12 +17,13 @@ Next.js 16 (App Router, Cache Components) · Supabase (Postgres, Auth, RLS) · U
 5. `pnpm dev`
 
 ## Scheduler
-`vercel.json` runs `POST /api/cron/tick` every minute (needs a Pro plan; Hobby allows every 15 minutes).
+`vercel.json` runs `POST /api/cron/tick` and `POST /api/cron/drafts` every minute (needs a Pro plan; Hobby allows every 15 minutes).
 Set `CRON_SECRET` in the Vercel project; Vercel sends it as a bearer token. Each tick:
 
 1. fails sends that were interrupted mid-flight (never retried, to avoid double sends)
 2. syncs new LinkedIn connections, hourly per sender
-3. moves due leads through their sequence: drafts for messages, tasks for views and plain invites
+3. moves due leads through their sequence: drafts for messages, tasks for views and plain invites.
+   When a wait ends within 24 hours and leads straight into a message, the draft is written ahead so it can be reviewed in time; it still sends no earlier than the step is due
 4. turns approved drafts into tasks
 5. runs at most one task per sender, inside its sending window, within daily/weekly caps, warm-up and the random gap
 
@@ -31,6 +32,8 @@ Run one tick by hand (locally or against a deployment):
 ```bash
 curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/tick
 ```
+
+The drafts job writes pending AI drafts with Claude (a few at a time, three tries, then the draft shows as failed in Approvals with a retry). It needs `ANTHROPIC_API_KEY`.
 
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
 
