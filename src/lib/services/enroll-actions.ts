@@ -29,7 +29,11 @@ export async function enrollList(_: EnrollState, form: FormData): Promise<Enroll
     const { data: hs } = await supabase.from("integrations").select("enabled").eq("kind", "hubspot").maybeSingle();
     if (hs?.enabled) {
       try {
-        hubspot = (await runHubspotCheck(supabase, ids, user.id)).suppressedLeadIds.length;
+        // people already in this campaign were checked when they were added
+        const { data: already } = await supabase.from("enrollments").select("lead_id").eq("campaign_id", campaignId).limit(20000);
+        const inCampaign = new Set((already ?? []).map((e) => e.lead_id as string));
+        const fresh = ids.filter((id) => !inCampaign.has(id));
+        if (fresh.length) hubspot = (await runHubspotCheck(supabase, fresh, user.id)).suppressedLeadIds.length;
       } catch (e) {
         return { error: `HubSpot check failed, so nobody was added: ${e instanceof Error ? e.message : "unknown error"}. Try again in a minute.` };
       }

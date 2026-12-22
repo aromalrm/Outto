@@ -51,6 +51,23 @@ export function hubspotCompaniesByDomain(domains: string[]) {
   return search("companies", "domain", domains, ["domain", "lifecyclestage", "name"]);
 }
 
+export function getContact(id: string, props: string[]) {
+  return call<Obj>(`/crm/v3/objects/contacts/${encodeURIComponent(id)}?properties=${props.map(encodeURIComponent).join(",")}`);
+}
+
+/** Contacts with this first and last name (for leads with no email). */
+export async function hubspotContactsByName(firstname: string, lastname: string) {
+  const r = await call<{ results?: Obj[] }>("/crm/v3/objects/contacts/search", {
+    method: "POST",
+    body: JSON.stringify({
+      filterGroups: [{ filters: [{ propertyName: "firstname", operator: "EQ", value: firstname }, { propertyName: "lastname", operator: "EQ", value: lastname }] }],
+      properties: ["firstname", "lastname", "company", "email"],
+      limit: 20,
+    }),
+  });
+  return r.results ?? [];
+}
+
 export function createContact(properties: Record<string, string>) {
   return call<Obj>("/crm/v3/objects/contacts", { method: "POST", body: JSON.stringify({ properties }) });
 }
@@ -108,9 +125,9 @@ export function createDeal(o: { contactId: string; name: string; pipeline: strin
   });
 }
 
-/** Contact ids (of those given, max 100) that have at least one deal that isn't closed. */
-export async function contactsWithOpenDeals(contactIds: string[]): Promise<Map<string, string>> {
-  const open = new Map<string, string>();
+/** Contact ids (of those given, max 100) that have at least one deal that isn't closed, with that deal. */
+export async function contactsWithOpenDeals(contactIds: string[]): Promise<Map<string, { id: string; name: string }>> {
+  const open = new Map<string, { id: string; name: string }>();
   if (!contactIds.length) return open;
   const assoc = await call<{ results?: { from: { id: string }; to: { toObjectId: number | string }[] }[] }>(
     "/crm/v4/associations/contacts/deals/batch/read",
@@ -131,7 +148,7 @@ export async function contactsWithOpenDeals(contactIds: string[]): Promise<Map<s
     });
     for (const d of batch.results ?? []) {
       if (d.properties.hs_is_closed === "true") continue;
-      for (const c of dealToContacts.get(d.id) ?? []) if (!open.has(c)) open.set(c, d.properties.dealname ?? d.id);
+      for (const c of dealToContacts.get(d.id) ?? []) if (!open.has(c)) open.set(c, { id: d.id, name: d.properties.dealname ?? d.id });
     }
   }
   return open;

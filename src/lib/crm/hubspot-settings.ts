@@ -21,10 +21,39 @@ export const HubspotSettings = z.object({
   create_deal: z.boolean().default(false),
   deal_pipeline: z.string().trim().max(100).default("default"),
   deal_stage: z.string().trim().max(100).default("appointmentscheduled"),
-  /** LinkedIn-only leads have no email; create a contact for them anyway */
-  contacts_without_email: z.boolean().default(true),
+  /** LinkedIn-only leads have no email: match them by name and company, and create a contact if none matches */
+  contacts_without_email: z.boolean().default(false),
 });
 export type HubspotSettings = z.infer<typeof HubspotSettings>;
+
+/** Statuses an interested reply may move a contact on from. Anything else was set by a rep and is kept. */
+const OVERRIDABLE = new Set<string>(["NEW", "OPEN", "ATTEMPTED_TO_CONTACT", "BAD_TIMING"]);
+
+/** Whether to set `target` on a contact whose lead status is `current`. */
+export function shouldSetLeadStatus(current: string | null | undefined, target: string) {
+  if (!target || current === target) return false;
+  return !current || OVERRIDABLE.has(current);
+}
+
+const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Picks the HubSpot contact that is this lead, for leads with no email. The name must match;
+ * with a company on both sides it must match too. Returns null when nobody matches, and "ambiguous"
+ * when several match equally well (don't guess, and don't create another).
+ */
+export function matchContactByName(
+  lead: { firstname: string; lastname: string; company?: string | null },
+  contacts: { id: string; properties: Record<string, string | null | undefined> }[],
+) {
+  const same = contacts.filter((c) => norm(c.properties.firstname) === norm(lead.firstname) && norm(c.properties.lastname) === norm(lead.lastname));
+  const co = norm(lead.company);
+  const pool = co ? same.filter((c) => !c.properties.company || norm(c.properties.company) === co) : same;
+  const withCompany = co ? pool.filter((c) => norm(c.properties.company) === co) : [];
+  if (withCompany.length === 1) return withCompany[0].id;
+  if (withCompany.length > 1 || pool.length > 1) return "ambiguous" as const;
+  return pool.length === 1 ? pool[0].id : null;
+}
 
 export function parseHubspotSettings(raw: unknown): HubspotSettings {
   const r = HubspotSettings.safeParse(raw ?? {});

@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { effectiveDaily, mergeLimits, type Action, type Limits } from "@/lib/limits";
 import type { Period, StepRow } from "@/lib/analytics/rates";
+import { TASK_ACTION } from "@/lib/scheduler/pure";
 
 type Num = number | string | null;
 const n = (v: Num) => Number(v ?? 0);
@@ -66,14 +67,15 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
     meetings: n(c.meetings),
   }));
 
-  const use = (usage.data ?? []) as { sender_id: string; action: Action; today: Num; period: Num; accepted: Num }[];
+  const use = (usage.data ?? []) as { sender_id: string; action: string; today: Num; period: Num; accepted: Num }[];
   const now = new Date();
   const sendersOut: SenderStats[] = (senders.data ?? []).map((s) => {
     const channel = s.channel as "linkedin" | "email";
     const limits = mergeLimits(channel, s.limits as Limits | null);
     const mine = use.filter((u) => u.sender_id === s.id);
     const actions = (Object.keys(limits) as Action[]).map((a) => {
-      const u = mine.find((m) => m.action === a);
+      // tasks call a profile view "view_profile"; limits call it "profile_view"
+      const u = mine.find((m) => m.action === TASK_ACTION[a]);
       return { action: a, today: n(u?.today ?? 0), cap: effectiveDaily(a, limits[a]!, s.warmup_started_at, now), period: n(u?.period ?? 0) };
     });
     const inv = mine.find((m) => m.action === "invite");

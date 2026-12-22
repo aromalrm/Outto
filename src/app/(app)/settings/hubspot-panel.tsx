@@ -64,7 +64,7 @@ export function HubspotPanel({ panel, admin }: { panel: Panel; admin: boolean })
           </label>
           <label className="flex items-center gap-2 text-[13px]">
             <input type="checkbox" className="size-4 accent-ink" checked={s.contacts_without_email} onChange={(e) => set("contacts_without_email", e.target.checked)} />
-            Create contacts for LinkedIn leads without an email
+            Log LinkedIn leads without an email (matched by name and company, created if new)
           </label>
         </div>
         {s.create_deal && (

@@ -3,14 +3,17 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { hubspotConfigured } from "@/lib/env";
 import {
   HubspotError,
+  contactsWithOpenDeals,
   createContact,
   createDeal,
   createEmail,
   createNote,
+  getContact,
   hubspotContactsByEmail,
+  hubspotContactsByName,
   updateContact,
 } from "@/lib/hubspot";
-import { dealName, noteHtml, parseHubspotSettings, splitName, type HubspotSettings } from "./hubspot-settings";
+import { dealName, matchContactByName, noteHtml, parseHubspotSettings, shouldSetLeadStatus, splitName, type HubspotSettings } from "./hubspot-settings";
 
 type Db = ReturnType<typeof createAdminClient>;
 
@@ -38,18 +41,24 @@ export async function hubspotSettings(db: Db): Promise<{ enabled: boolean; setti
   return { enabled: !!data?.enabled, settings: parseHubspotSettings(data?.settings) };
 }
 
-/** Finds or creates the lead's HubSpot contact and remembers its id. Null when the settings say to skip. */
-async function ensureContact(db: Db, lead: Lead, settings: HubspotSettings): Promise<string | null> {
-  if (lead.hubspot_id) return lead.hubspot_id;
+/** Finds or creates the lead's HubSpot contact and remembers its id, or says why it was skipped. */
+async function ensureContact(db: Db, lead: Lead, settings: HubspotSettings): Promise<{ id: string } | { skip: string }> {
+  if (lead.hubspot_id) return { id: lead.hubspot_id };
   let id: string | null = null;
+  const name = splitName(lead.full_name, lead.first_name, lead.last_name);
   if (lead.email) {
     const found = await hubspotContactsByEmail([lead.email.toLowerCase()]);
     id = found[0]?.id ?? null;
-  } else if (!settings.contacts_without_email) {
-    return null;
+  } else {
+    if (!settings.contacts_without_email) return { skip: "no email, and leads without an email are off" };
+    if (!name.firstname || !name.lastname) return { skip: "no email and no full name to match on" };
+    // no email to match on: look for the same person by name (and company) before creating one
+    const m = matchContactByName({ ...name, company: lead.company?.name }, await hubspotContactsByName(name.firstname, name.lastname));
+    if (m === "ambiguous") return { skip: "no email, and several HubSpot contacts have this name" };
+    id = m;
   }
   if (!id) {
-    const props: Record<string, string> = { ...splitName(lead.full_name, lead.first_name, lead.last_name) };
+    const props: Record<string, string> = { ...name };
     if (lead.email) props.email = lead.email.toLowerCase();
     if (lead.title) props.jobtitle = lead.title;
     if (lead.company?.name) props.company = lead.company.name;
@@ -64,7 +73,7 @@ async function ensureContact(db: Db, lead: Lead, settings: HubspotSettings): Pro
   }
   await db.from("leads").update({ hubspot_id: id }).eq("id", lead.id);
   lead.hubspot_id = id;
-  return id;
+  return { id: id! };
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
@@ -79,8 +88,9 @@ async function draftFor(db: Db, ev: Event) {
 
 /** Logs one activity event on HubSpot. Returns what was created, or a reason it was skipped. */
 async function syncEvent(db: Db, ev: Event, lead: Lead, settings: HubspotSettings): Promise<{ skipped?: string; [k: string]: unknown }> {
-  const contactId = await ensureContact(db, lead, settings);
-  if (!contactId) return { skipped: "no email, and contacts without email are off" };
+  const contact = await ensureContact(db, lead, settings);
+  if ("skip" in contact) return { skipped: contact.skip };
+  const contactId = contact.id;
 
   const [{ data: sender }, { data: campaign }] = await Promise.all([
     ev.sender_id ? db.from("sender_accounts").select("display_name, handle").eq("id", ev.sender_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -150,10 +160,24 @@ async function syncEvent(db: Db, ev: Event, lead: Lead, settings: HubspotSetting
     case "reply.labeled": {
       const out: Record<string, unknown> = { contactId };
       if (settings.interested_status) {
-        await updateContact(contactId, { hs_lead_status: settings.interested_status });
-        out.leadStatus = settings.interested_status;
+        // don't undo a rep's progress: only move on from an early or empty status
+        const current = (await getContact(contactId, ["hs_lead_status"])).properties.hs_lead_status;
+        if (shouldSetLeadStatus(current, settings.interested_status)) {
+          await updateContact(contactId, { hs_lead_status: settings.interested_status });
+          out.leadStatus = settings.interested_status;
+        } else {
+          out.leadStatusKept = current;
+        }
       }
       if (settings.create_deal && !lead.hubspot_deal_id) {
+        // a rep may have opened a deal since enrollment: link that one rather than adding another
+        const open = (await contactsWithOpenDeals([contactId])).get(contactId);
+        if (open) {
+          await db.from("leads").update({ hubspot_deal_id: open.id }).eq("id", lead.id);
+          lead.hubspot_deal_id = open.id;
+          out.existingDealId = open.id;
+          return out;
+        }
         const deal = await createDeal({
           contactId,
           name: dealName({ name: leadName, company: lead.company?.name }, campaign?.name),

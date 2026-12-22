@@ -240,6 +240,10 @@ export async function setBooked(input: { conversationId: string; booked: boolean
       }
     }
     await supabase.from("conversations").update({ booked_at: now }).eq("lead_id", conv.lead_id).is("booked_at", null);
+    // same as a Calendly or Cal.com booking: no more sequence steps for them
+    // (the enrollments_end trigger cancels queued tasks and discards open drafts)
+    await supabase.from("enrollments").update({ status: "stopped", stop_reason: "booked" }).eq("lead_id", conv.lead_id).in("status", ["active", "waiting"]);
+    revalidatePath("/campaigns", "layout");
   } else {
     // "not booked": every live meeting for this lead is called off
     await supabase.from("meetings").update({ canceled_at: now }).eq("lead_id", conv.lead_id).is("canceled_at", null);
