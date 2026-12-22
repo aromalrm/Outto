@@ -169,3 +169,102 @@ export function listLinkedinRelations(accountId: string, limit = 100) {
   const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
   return call<{ items: UnipileRelation[]; cursor?: string | null }>(`/users/relations?${q}`);
 }
+
+// ---------------------------------------------------------------- inbox (phase 4)
+// Shapes follow Unipile's official Node SDK types (unipile-node-sdk 1.10).
+
+export type UnipileChat = {
+  id: string;
+  account_id: string;
+  provider_id?: string;
+  type?: number; // 0 single, 1 group
+  attendee_provider_id?: string;
+  timestamp?: string | null;
+  name?: string | null;
+};
+
+export type UnipileMessage = {
+  id: string;
+  chat_id: string;
+  provider_id?: string;
+  text: string | null;
+  sender_id?: string;
+  is_sender: 0 | 1 | boolean;
+  is_event?: 0 | 1 | boolean;
+  hidden?: 0 | 1 | boolean;
+  timestamp: string;
+};
+
+export type UnipileAttendee = { display_name?: string; identifier: string; identifier_type?: string };
+
+export type UnipileEmail = {
+  id: string;
+  account_id: string;
+  provider_id?: string;
+  message_id?: string;
+  thread_id?: string;
+  subject?: string;
+  body?: string;
+  body_plain?: string;
+  date: string;
+  role?: string;
+  origin?: "unipile" | "external";
+  tracking_id?: string;
+  from_attendee?: UnipileAttendee;
+  to_attendees?: UnipileAttendee[];
+  in_reply_to?: { message_id: string; id: string };
+};
+
+type Page<T> = { items: T[]; cursor?: string | null };
+
+export function listChats(opts: { accountId: string; after?: string; limit?: number; cursor?: string | null }) {
+  const q = new URLSearchParams({ account_id: opts.accountId, limit: String(opts.limit ?? 50) });
+  if (opts.after) q.set("after", opts.after);
+  if (opts.cursor) q.set("cursor", opts.cursor);
+  return call<Page<UnipileChat>>(`/chats?${q}`);
+}
+
+export function getChat(chatId: string) {
+  return call<UnipileChat>(`/chats/${encodeURIComponent(chatId)}`);
+}
+
+export function listChatMessages(chatId: string, opts: { after?: string; limit?: number } = {}) {
+  const q = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+  if (opts.after) q.set("after", opts.after);
+  return call<Page<UnipileMessage>>(`/chats/${encodeURIComponent(chatId)}/messages?${q}`);
+}
+
+/** Replies in an existing LinkedIn chat. */
+export function sendChatMessage(chatId: string, text: string) {
+  const form = new FormData();
+  form.set("text", text);
+  return call<{ object?: string; message_id?: string }>(`/chats/${encodeURIComponent(chatId)}/messages`, { method: "POST", body: form });
+}
+
+export function listEmails(opts: { accountId: string; role?: string; after?: string; limit?: number; cursor?: string | null }) {
+  const q = new URLSearchParams({ account_id: opts.accountId, limit: String(opts.limit ?? 50) });
+  if (opts.role) q.set("role", opts.role);
+  if (opts.after) q.set("after", opts.after);
+  if (opts.cursor) q.set("cursor", opts.cursor);
+  return call<Page<UnipileEmail>>(`/emails?${q}`);
+}
+
+export function getEmail(emailId: string) {
+  return call<UnipileEmail>(`/emails/${encodeURIComponent(emailId)}`);
+}
+
+export type UnipileWebhook = { id: string; request_url: string; source?: string; enabled?: boolean };
+
+export function listWebhooks() {
+  return call<{ items: (UnipileWebhook & Record<string, unknown>)[] }>(`/webhooks`);
+}
+
+export function createWebhook(body: {
+  source: "messaging" | "email";
+  request_url: string;
+  name: string;
+  events: string[];
+  headers: { key: string; value: string }[];
+}) {
+  return call<{ object?: string; webhook_id: string }>(`/webhooks`, { method: "POST", body: JSON.stringify({ ...body, format: "json" }) });
+}

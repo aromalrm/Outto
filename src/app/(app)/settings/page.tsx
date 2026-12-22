@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { revokeInvite } from "@/lib/services/actions";
 import { InviteForm } from "./invite-form";
 import { integrationStatus } from "@/lib/integrations";
+import { InboxWebhooks } from "./inbox-webhooks";
 
 export const metadata = { title: "Settings · Outto" };
 
@@ -65,6 +66,7 @@ export default async function SettingsPage() {
               <Badge tone={i.configured ? "solid" : "muted"}>{i.configured ? "Configured" : `Set ${i.env}`}</Badge>
             </div>
           ))}
+          {me.role === "admin" && <InboxWebhooks />}
         </div>
       </section>
     </div>

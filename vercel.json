@@ -10,6 +10,11 @@
       "schedule": "* * * * *",
       "path": "/api/cron/drafts",
       "requestMethod": "POST"
+    },
+    "outto-inbox": {
+      "schedule": "*/5 * * * *",
+      "path": "/api/cron/inbox",
+      "requestMethod": "POST"
     }
   }
 }

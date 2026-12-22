@@ -14,6 +14,8 @@ import {
 } from "@/lib/unipile";
 import { MAX_ATTEMPTS, capsFor, publicIdFromUrl, randomGap, replySubject, retryDelayMinutes, textToHtml } from "./pure";
 import { threadSubject } from "./thread";
+import { recordSent } from "@/lib/inbox/ingest";
+import { emailChatKey } from "@/lib/inbox/parse";
 import type { Limits } from "@/lib/limits";
 
 type Db = ReturnType<typeof createAdminClient>;
@@ -388,17 +390,9 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         const r = await sendLinkedinMessage(acc, lead.linkedin_provider_id!, draft.body);
         result.chat_id = r.chat_id;
         if (r.chat_id) {
-          const { data: conv } = await db
-            .from("conversations")
-            .upsert(
-              { sender_id: sender.id, lead_id: lead.id, campaign_id: e.campaign_id, channel: "linkedin", unipile_chat_id: r.chat_id, last_message_at: now.toISOString() },
-              { onConflict: "unipile_chat_id" },
-            )
-            .select("id")
-            .single();
-          if (conv) {
-            await db.from("messages").insert({ conversation_id: conv.id, unipile_message_id: r.message_id ?? null, direction: "outbound", body: draft.body, sent_at: now.toISOString() });
-          }
+          await recordSent(db, { senderId: sender.id, leadId: lead.id, channel: "linkedin", chatKey: r.chat_id, providerMessageId: r.message_id ?? null, body: draft.body }).catch(
+            (err) => report.errors.push(`record ${task.id}: ${err instanceof Error ? err.message : err}`),
+          );
         }
         break;
       }
@@ -421,6 +415,15 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
           trackingKey: task.id,
         });
         result.tracking_id = r.tracking_id;
+        await recordSent(db, {
+          senderId: sender.id,
+          leadId: lead.id,
+          channel: "email",
+          chatKey: emailChatKey(sender.id, lead.id),
+          subject: subject.replace(/^(\s*re\s*:\s*)+/i, ""),
+          providerMessageId: r.provider_id ? `sent:${r.provider_id}` : null,
+          body: draft.body,
+        }).catch((err) => report.errors.push(`record ${task.id}: ${err instanceof Error ? err.message : err}`));
         if (r.provider_id && (newThread || !e.email_thread_id)) {
           await db.from("enrollments").update({ email_thread_id: r.provider_id }).eq("id", e.id);
         }
