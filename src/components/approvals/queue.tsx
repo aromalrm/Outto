@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { checkDraft } from "@/lib/ai/context";
+import { checkDraft } from "@/lib/ai/check";
 import { INVITE_NOTE_MAX } from "@/lib/campaigns/steps";
 import type { QueueFilter, QueueItem } from "@/lib/services/approvals";
 import { approveDraft, discardDraft, regenerateDraft, writeDraftNow } from "@/lib/services/draft-actions";
@@ -171,8 +171,8 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === "j" || k === "s" || e.key === "ArrowDown") go(1);
-      else if (k === "k" || e.key === "ArrowUp") go(-1);
+      if (k === "j" || k === "s") go(1);
+      else if (k === "k") go(-1);
       else if (k === "a") approve();
       else if (k === "d") discard();
       else if (k === "e") {

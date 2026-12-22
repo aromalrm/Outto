@@ -133,12 +133,19 @@ export async function loadQueue(filter: QueueFilter, campaignId?: string) {
     });
 }
 
-export async function queueCounts() {
+export async function queueCounts(campaignId?: string) {
   const supabase = await createClient();
+  const base = () => {
+    const q = supabase
+      .from("drafts")
+      .select(campaignId ? "id, enrollment:enrollments!inner(campaign_id)" : "id", { count: "exact", head: true })
+      .eq("kind", "step");
+    return campaignId ? q.eq("enrollment.campaign_id", campaignId) : q;
+  };
   const [review, writing, failed] = await Promise.all([
-    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("kind", "step").eq("status", "awaiting_review"),
-    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("kind", "step").eq("status", "pending_generation"),
-    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("kind", "step").eq("status", "failed").gt("generation_attempts", 0).eq("body", ""),
+    base().eq("status", "awaiting_review"),
+    base().eq("status", "pending_generation"),
+    base().eq("status", "failed").gt("generation_attempts", 0).eq("body", ""),
   ]);
   return { review: review.count ?? 0, writing: writing.count ?? 0, failed: failed.count ?? 0 };
 }

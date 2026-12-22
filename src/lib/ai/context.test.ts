@@ -69,3 +69,14 @@ describe("checkDraft", () => {
     expect(checkDraft("message", "Hi Jane", null)).toEqual([]);
   });
 });
+
+describe("toLeadPosts ordering", () => {
+  it("puts originals first and sorts by date", () => {
+    const posts = toLeadPosts([
+      { text: "old", parsed_datetime: "2026-01-01T00:00:00Z" },
+      { text: "repost", parsed_datetime: "2026-12-01T00:00:00Z", is_repost: true },
+      { text: "new", parsed_datetime: "2026-11-01T00:00:00Z" },
+    ]);
+    expect(posts.map((p) => p.text)).toEqual(["new", "old", "repost"]);
+  });
+});

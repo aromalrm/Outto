@@ -71,7 +71,13 @@ export function toLeadPosts(items: Record<string, unknown>[]): LeadPost[] {
       repost: p.is_repost === true,
     }))
     .filter((p) => p.text)
-    .sort((a, b) => Number(a.repost) - Number(b.repost))
+    // originals before reposts, newest first where the date can be read (stable otherwise)
+    .sort((a, b) => {
+      if (a.repost !== b.repost) return Number(a.repost) - Number(b.repost);
+      const ta = a.date ? Date.parse(a.date) : NaN;
+      const tb = b.date ? Date.parse(b.date) : NaN;
+      return Number.isFinite(ta) && Number.isFinite(tb) ? tb - ta : 0;
+    })
     .slice(0, 5);
 }
 
@@ -169,12 +175,4 @@ export function buildDraftPrompt(c: DraftContext) {
   return parts.filter(Boolean).join("\n\n");
 }
 
-/** Problems a reviewer must see. Hard ones block approval in the UI. */
-export function checkDraft(type: DraftContext["stepType"], body: string, subject: string | null) {
-  const issues: string[] = [];
-  if (!body.trim()) issues.push("Empty message");
-  if (/\{\{|\[(first ?name|company|name)\]/i.test(body)) issues.push("Contains a placeholder");
-  if (type === "invite" && body.length > INVITE_NOTE_MAX) issues.push(`Over ${INVITE_NOTE_MAX} characters (${body.length})`);
-  if (type === "email" && !subject?.trim()) issues.push("Missing subject");
-  return issues;
-}
+export { checkDraft } from "./check";

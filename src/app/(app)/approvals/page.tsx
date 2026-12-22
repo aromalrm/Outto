@@ -17,7 +17,7 @@ const TABS: { key: QueueFilter; label: string }[] = [
 ];
 
 async function load(filter: QueueFilter, campaign?: string) {
-  const [items, counts, campaigns] = await Promise.all([loadQueue(filter, campaign), queueCounts(), queueCampaigns()]);
+  const [items, counts, campaigns] = await Promise.all([loadQueue(filter, campaign), queueCounts(campaign), queueCampaigns()]);
   return { items, counts, campaigns, now: Date.now() };
 }
 
