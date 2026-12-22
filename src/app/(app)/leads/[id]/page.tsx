@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getLead } from "@/lib/services/leads";
 import { Badge } from "@/components/ui/badge";
+import { suppressLead, unsuppressLead } from "@/lib/services/suppression-actions";
 
 export const metadata = { title: "Lead · Outto" };
 
@@ -40,6 +41,11 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               Email
             </a>
           )}
+          <form action={suppressed ? unsuppressLead : suppressLead}>
+            <input type="hidden" name="lead_id" value={lead.id} />
+            <input type="hidden" name="reason" value="manual" />
+            <button className="link">{suppressed ? "Lift lead suppression" : "Suppress lead"}</button>
+          </form>
         </div>
       </div>
 

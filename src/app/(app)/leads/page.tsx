@@ -39,6 +39,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <ButtonLink href="/leads/linkedin" variant="secondary">
               Import from LinkedIn
             </ButtonLink>
+            <ButtonLink href="/leads/suppressions" variant="ghost">
+              Suppressions
+            </ButtonLink>
           </>
         }
       />
