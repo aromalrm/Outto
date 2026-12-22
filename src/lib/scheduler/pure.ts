@@ -44,3 +44,8 @@ export function retryDelayMinutes(attempts: number) {
 }
 
 export const MAX_ATTEMPTS = 3;
+
+/** "Intro" -> "Re: Intro"; never stacks "Re: Re:". */
+export function replySubject(subject: string) {
+  return `Re: ${subject.replace(/^(\s*(re|aw|sv)\s*:\s*)+/i, "").trim()}`;
+}

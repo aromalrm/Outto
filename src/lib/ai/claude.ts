@@ -28,7 +28,8 @@ export class DraftGenerationError extends Error {
 let client: Anthropic | null = null;
 function anthropic() {
   if (!env.anthropicApiKey) throw new DraftGenerationError("ANTHROPIC_API_KEY is not set", false);
-  client ??= new Anthropic({ apiKey: env.anthropicApiKey, timeout: 120_000, maxRetries: 2 });
+  // a draft is a short reply: 45s per attempt and one retry keeps a draft (at most two calls) inside the 300s function limit
+  client ??= new Anthropic({ apiKey: env.anthropicApiKey, timeout: 45_000, maxRetries: 1 });
   return client;
 }
 

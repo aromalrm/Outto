@@ -23,6 +23,10 @@ export type DraftContext = {
   posts: LeadPost[];
   earlier: { channel: string; subject?: string | null; body: string; sent_at?: string | null }[];
   connected: boolean;
+  /** Email only: a subject set by the step or by the thread; Claude then writes the body only. */
+  subjectFixed?: string | null;
+  /** Email only: this email replies in the thread of an earlier one. */
+  threaded?: boolean;
   feedback?: { instruction: string; previous: string } | null;
 };
 
@@ -153,7 +157,10 @@ export function buildDraftPrompt(c: DraftContext) {
         c.earlier.length ? "This is a follow-up; the earlier messages are above." : "This is the first message to this person.",
         c.instructions ? `Instructions for this step: ${c.instructions}` : "",
         c.feedback ? "Rewrite the previous draft following the reviewer's feedback." : "",
-        c.stepType === "email" ? "Return a subject and a body." : "Return the body; set subject to null.",
+        c.stepType === "email" && c.threaded ? "This email replies in the same thread as the earlier email, so don't re-introduce yourself." : "",
+        c.stepType === "email" && !c.subjectFixed ? "Return a subject and a body." : "",
+        c.stepType === "email" && c.subjectFixed ? `The subject is already set ("${c.subjectFixed}"). Return the body only; set subject to null.` : "",
+        c.stepType !== "email" ? "Return the body; set subject to null." : "",
       ]
         .filter(Boolean)
         .join("\n"),

@@ -8,7 +8,7 @@ import { approveAllForCampaign } from "@/lib/services/draft-actions";
 
 export const metadata = { title: "Approvals · Outto" };
 // rewriting a draft calls Claude from a server action
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const TABS: { key: QueueFilter; label: string }[] = [
   { key: "review", label: "To review" },

@@ -40,6 +40,12 @@ describe("buildDraftPrompt", () => {
     expect(p).toContain("<reviewer_feedback>\nShorter");
     expect(p).toContain("Return a subject and a body.");
   });
+  it("asks for the body only when the email subject is fixed by the thread", () => {
+    const p = buildDraftPrompt({ ...base, stepType: "email", subjectFixed: "Re: Intro", threaded: true });
+    expect(p).toContain('The subject is already set ("Re: Intro")');
+    expect(p).toContain("replies in the same thread");
+    expect(p).not.toContain("Return a subject and a body.");
+  });
 });
 
 describe("normalisers", () => {

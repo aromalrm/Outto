@@ -12,7 +12,8 @@ import {
   sendLinkedinInvite,
   sendLinkedinMessage,
 } from "@/lib/unipile";
-import { MAX_ATTEMPTS, capsFor, publicIdFromUrl, randomGap, retryDelayMinutes, textToHtml } from "./pure";
+import { MAX_ATTEMPTS, capsFor, publicIdFromUrl, randomGap, replySubject, retryDelayMinutes, textToHtml } from "./pure";
+import { threadSubject } from "./thread";
 import type { Limits } from "@/lib/limits";
 
 type Db = ReturnType<typeof createAdminClient>;
@@ -134,10 +135,12 @@ async function createStepDraft(db: Db, enrollmentId: string, step: Step, lead: L
   if (content.content.mode === "template") {
     const vars = leadVars(lead, owner);
     const body = renderTemplate(content.content.template, vars);
-    const subject = content.subject !== undefined ? renderTemplate(content.subject, vars) : null;
+    // a follow-up in the same thread keeps the thread's subject
+    const root = step.type === "email" && !StepConfig.email.parse(step.config).new_thread ? await threadSubject(db, enrollmentId) : null;
+    const subject = root ? { text: replySubject(root), missing: [] as string[] } : content.subject !== undefined ? renderTemplate(content.subject, vars) : null;
     const missing = [...new Set([...body.missing, ...(subject?.missing ?? [])])];
     if (missing.length) return { created: false, missing };
-    draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars } };
+    draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars, threaded: !!root } };
   } else {
     draft = { body: "", subject: null, status: "pending_generation", ai_context_snapshot: { mode: "ai", prompt: content.content.prompt } };
   }
@@ -406,10 +409,13 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         const step = seq.find((x) => x.id === task.payload.step_id);
         const newThread = step?.type === "email" ? StepConfig.email.parse(step.config).new_thread : true;
         const replyTo = newThread ? null : e.email_thread_id;
+        // replying in a thread: the subject must match it, or mail clients split the conversation
+        let subject = draft.subject || "(no subject)";
+        if (replyTo && !/^\s*re\s*:/i.test(subject)) subject = replySubject((await threadSubject(db, e.id)) ?? subject);
         const r = await sendEmail({
           accountId: acc,
           to: { email: lead.email, name: lead.full_name },
-          subject: draft.subject || "(no subject)",
+          subject,
           html: textToHtml(draft.body, sender.signature),
           replyTo,
           trackingKey: task.id,

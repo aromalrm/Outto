@@ -4,7 +4,7 @@ import { SequenceBuilder } from "@/components/campaigns/sequence-builder";
 
 export const metadata = { title: "Sequence · Outto" };
 // AI step previews call Claude from a server action
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 export default async function SequencePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

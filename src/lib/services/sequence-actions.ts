@@ -63,6 +63,7 @@ export async function previewAiStep(input: {
   instructions: string;
   stepNumber: number;
   stepCount: number;
+  subject?: string;
 }): Promise<{ ok: true; body: string; subject: string | null; rationale: string; issues: string[]; usedPosts: number; hasProfile: boolean } | { ok: false; error: string }> {
   const me = await requireUser();
   const v = z
@@ -73,6 +74,7 @@ export async function previewAiStep(input: {
       instructions: z.string().max(4000),
       stepNumber: z.number().int().min(1).max(100),
       stepCount: z.number().int().min(1).max(100),
+      subject: z.string().max(300).optional(),
     })
     .parse(input);
   if (!anthropicConfigured) return { ok: false, error: "Add ANTHROPIC_API_KEY to preview AI steps." };

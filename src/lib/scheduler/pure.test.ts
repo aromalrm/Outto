@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capsFor, publicIdFromUrl, randomGap, textToHtml } from "./pure";
+import { capsFor, publicIdFromUrl, randomGap, replySubject, textToHtml } from "./pure";
 
 describe("capsFor", () => {
   it("applies warm-up and maps profile views to the task action", () => {
@@ -27,5 +27,13 @@ describe("helpers", () => {
   it("reads a LinkedIn public id", () => {
     expect(publicIdFromUrl("https://www.linkedin.com/in/jane-doe-42")).toBe("jane-doe-42");
     expect(publicIdFromUrl(null)).toBeNull();
+  });
+});
+
+describe("replySubject", () => {
+  it("prefixes once", () => {
+    expect(replySubject("Intro")).toBe("Re: Intro");
+    expect(replySubject("Re: Intro")).toBe("Re: Intro");
+    expect(replySubject("RE: re: Intro")).toBe("Re: Intro");
   });
 });

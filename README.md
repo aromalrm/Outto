@@ -35,6 +35,10 @@ curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/c
 
 The drafts job writes pending AI drafts with Claude (a few at a time, three tries, then the draft shows as failed in Approvals with a retry). It needs `ANTHROPIC_API_KEY`. Drafts use a mid-tier Claude model (`claude-sonnet-5-6`, set in `src/lib/ai/claude.ts`) at medium effort, with server-side fallback when a request is declined.
 
+Before writing, the job reads the lead's LinkedIn profile and recent posts if the stored copy is over 14 days old. Each read counts as a profile view for the lead's LinkedIn sender: it happens only inside that sender's sending window, after the gap between actions, and within its daily profile-view limit, and it shows in the sender's usage. If a read has to wait and the step isn't due for a while, the draft waits for it; otherwise Claude writes from what's stored.
+
+Follow-up emails that reply in a thread keep the thread's subject ("Re: …"); Claude writes only the body. A fixed Subject on an AI email step is used as is; leave it empty to let Claude write one.
+
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
 
 ## Status

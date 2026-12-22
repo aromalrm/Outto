@@ -281,7 +281,8 @@ function StepEditor({
         <div className="space-y-4">
           <div>
             <Label htmlFor="subject">Subject</Label>
-            <Input id="subject" value={(c.subject as string) ?? ""} maxLength={300} onChange={(e) => set({ subject: e.target.value })} className="bg-paper" placeholder="Quick question, {{first_name|there}}" />
+            <Input id="subject" value={(c.subject as string) ?? ""} maxLength={300} onChange={(e) => set({ subject: e.target.value })} className="bg-paper" placeholder={(c.content as Content)?.mode === "ai" ? "Leave empty to let Claude write it" : "Quick question, {{first_name|there}}"} />
+            {!c.new_thread && index > 0 && <p className="mt-1 text-[12px] text-muted">If an earlier email went out, this one replies in its thread and uses &ldquo;Re:&rdquo; its subject instead.</p>}
           </div>
           <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} subject={c.subject as string} kind="email" position={[index + 1, steps.length]} />
           <label className="flex items-center gap-2 text-[13px]">
@@ -420,7 +421,7 @@ function ContentEditor({
       {value.mode === "template" ? (
         <Preview template={value.template} subject={subject} campaignId={campaignId} />
       ) : (
-        <AiPreview instructions={value.prompt} campaignId={campaignId} kind={kind} position={position} />
+        <AiPreview instructions={value.prompt} campaignId={campaignId} kind={kind} position={position} subject={subject} />
       )}
     </div>
   );
@@ -429,7 +430,19 @@ function ContentEditor({
 type AiResult = Awaited<ReturnType<typeof previewAiStep>>;
 
 /** Writes one sample with Claude for a real lead. Uses stored profile and posts; nothing is saved or sent. */
-function AiPreview({ instructions, campaignId, kind, position }: { instructions: string; campaignId: string; kind: "invite" | "message" | "email"; position: [number, number] }) {
+function AiPreview({
+  instructions,
+  campaignId,
+  kind,
+  position,
+  subject,
+}: {
+  instructions: string;
+  campaignId: string;
+  kind: "invite" | "message" | "email";
+  position: [number, number];
+  subject?: string;
+}) {
   const [q, setQ] = useState("");
   const [leads, setLeads] = useState<PreviewLead[]>([]);
   const [pick, setPick] = useState("");
@@ -457,7 +470,7 @@ function AiPreview({ instructions, campaignId, kind, position }: { instructions:
     lead &&
     startWrite(async () => {
       try {
-        setResult(await previewAiStep({ campaignId, leadId: lead.id, stepType: kind, instructions, stepNumber: position[0], stepCount: position[1] }));
+        setResult(await previewAiStep({ campaignId, leadId: lead.id, stepType: kind, instructions, stepNumber: position[0], stepCount: position[1], subject }));
       } catch {
         setResult({ ok: false, error: "Couldn't reach the server. Try again." });
       }

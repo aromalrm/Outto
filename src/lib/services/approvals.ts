@@ -15,6 +15,8 @@ export type QueueItem = {
   mode: "ai" | "template";
   rationale: string | null;
   issues: string[];
+  /** email reply in an existing thread: the subject is the thread's and can't be edited */
+  threaded: boolean;
   stepType: StepType;
   stepLabel: string;
   stepNumber: number;
@@ -49,7 +51,7 @@ type Row = {
   error: string | null;
   due_at: string | null;
   generation_attempts: number;
-  ai_context_snapshot: { mode?: string; rationale?: string; issues?: string[]; prompt?: string } | null;
+  ai_context_snapshot: { mode?: string; rationale?: string; issues?: string[]; prompt?: string; threaded?: boolean } | null;
   step: { id: string; type: StepType; config: Record<string, unknown>; position: number } | null;
   enrollment: {
     campaign: { id: string; name: string } | null;
@@ -108,6 +110,7 @@ export async function loadQueue(filter: QueueFilter, campaignId?: string) {
         mode: r.ai_context_snapshot?.mode === "template" ? "template" : "ai",
         rationale: r.ai_context_snapshot?.rationale ?? null,
         issues: r.ai_context_snapshot?.issues ?? [],
+        threaded: !!r.ai_context_snapshot?.threaded,
         stepType: step.type,
         stepLabel: STEP_LABEL[step.type],
         stepNumber: step.position + 1,

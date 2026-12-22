@@ -19,17 +19,20 @@ export async function approveDraft(input: { id: string; body: string; subject?: 
   const id = Id.parse(input.id);
   const body = z.string().trim().min(1).max(10000).parse(input.body);
   const supabase = await createClient();
-  const { data: d } = await supabase.from("drafts").select("status, step:campaign_steps(type)").eq("id", id).single();
+  const { data: d } = await supabase.from("drafts").select("status, subject, ai_context_snapshot, step:campaign_steps(type)").eq("id", id).single();
   const type = (d?.step as unknown as { type: string } | null)?.type;
+  // a reply in an email thread keeps the thread's subject
+  const threaded = !!(d?.ai_context_snapshot as { threaded?: boolean } | null)?.threaded;
+  const subject = threaded ? (d?.subject ?? null) : (input.subject ?? null);
   if (type === "invite" || type === "message" || type === "email") {
-    const issues = checkDraft(type, body, input.subject ?? null);
+    const issues = checkDraft(type, body, subject);
     if (issues.length) return { ok: false, error: issues.join(". ") };
   }
   const { data } = await supabase
     .from("drafts")
     .update({
       body,
-      ...(type === "email" ? { subject: (input.subject ?? "").trim().slice(0, 300) } : {}),
+      ...(type === "email" && !threaded ? { subject: (subject ?? "").trim().slice(0, 300) } : {}),
       status: "approved",
       reviewed_by: user.id,
       reviewed_at: new Date().toISOString(),
@@ -90,15 +93,24 @@ export async function writeDraftNow(input: { id: string }): Promise<Result> {
   const id = Id.parse(input.id);
   const notReady = aiReady();
   if (notReady) return { ok: false, error: notReady };
-  // hold the draft for 5 minutes so the background job doesn't write it twice
-  const { data } = await createAdminClient()
+  // take the draft only if the background job isn't writing it right now, and hold it for 5 minutes
+  const now = new Date();
+  const leaseFree = new Date(now.getTime() - 5 * 60_000).toISOString();
+  const db = createAdminClient();
+  const { data } = await db
     .from("drafts")
-    .update({ status: "pending_generation", error: null, generating_at: new Date().toISOString(), generation_attempts: 0 })
+    .update({ status: "pending_generation", error: null, generating_at: now.toISOString(), generation_attempts: 0 })
     .eq("id", id)
-    .or("status.eq.pending_generation,and(status.eq.failed,body.eq.)")
+    .or(`and(status.eq.pending_generation,or(generating_at.is.null,generating_at.lt.${leaseFree})),and(status.eq.failed,body.eq.)`)
     .select("id")
     .maybeSingle();
-  if (!data) return { ok: false, error: "This draft is no longer waiting to be written." };
+  if (!data) {
+    const { data: cur } = await db.from("drafts").select("status").eq("id", id).maybeSingle();
+    return {
+      ok: false,
+      error: cur?.status === "pending_generation" ? "Claude is writing this one right now. It will show up under To review shortly." : "This draft is no longer waiting to be written.",
+    };
+  }
   try {
     const r = await generateStepDraft(id);
     revalidatePath("/approvals");

@@ -30,10 +30,13 @@ const SHORTCUTS = [
   ["J / K", "next / previous"],
 ] as const;
 
-export function ApprovalQueue({ items: initial, filter, now }: { items: QueueItem[]; filter: QueueFilter; now: number }) {
+export function ApprovalQueue({ items: fromServer, filter, now }: { items: QueueItem[]; filter: QueueFilter; now: number }) {
   const router = useRouter();
-  const [items, setItems] = useState(initial);
-  const [index, setIndex] = useState(0);
+  // The list comes from the server on every render (refresh, revalidation after an action, approve all).
+  // Locally we only remember what this reviewer finished and the drafts Claude rewrote, keyed by id.
+  const [handled, setHandled] = useState<Set<string>>(() => new Set());
+  const [patched, setPatched] = useState<Record<string, Partial<QueueItem>>>({});
+  const [currentId, setCurrentId] = useState<string | null>(null);
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,40 +46,64 @@ export function ApprovalQueue({ items: initial, filter, now }: { items: QueueIte
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const instructionRef = useRef<HTMLInputElement>(null);
 
-  const item = items[Math.min(index, items.length - 1)];
+  const items = useMemo(
+    () => fromServer.filter((x) => !handled.has(x.id)).map((x) => (patched[x.id] ? { ...x, ...patched[x.id] } : x)),
+    [fromServer, handled, patched],
+  );
+  const found = items.findIndex((x) => x.id === currentId);
+  const index = found >= 0 ? found : 0;
+  const item = items[index];
+
+  // pick up new drafts and other reviewers' work while the page stays open
+  useEffect(() => {
+    const refresh = () => document.visibilityState === "visible" && router.refresh();
+    const t = setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [router]);
+
   const edit = useMemo(() => (item ? (edits[item.id] ?? { body: item.body, subject: item.subject ?? "" }) : null), [item, edits]);
   const liveIssues = useMemo(
     () =>
       item && edit && item.status === "awaiting_review" && (item.stepType === "invite" || item.stepType === "message" || item.stepType === "email")
-        ? checkDraft(item.stepType, edit.body, edit.subject)
+        ? checkDraft(item.stepType, edit.body, item.threaded ? item.subject : edit.subject)
         : [],
     [item, edit],
   );
 
   const setEdit = (patch: Partial<Edit>) => item && edit && setEdits((e) => ({ ...e, [item.id]: { ...edit, ...patch } }));
-  const go = useCallback((d: number) => {
-    setError(null);
-    setRewriting(false);
-    setIndex((i) => Math.max(0, Math.min(items.length - 1, i + d)));
-  }, [items.length]);
+  const go = useCallback(
+    (d: number) => {
+      setError(null);
+      setRewriting(false);
+      const next = items[Math.max(0, Math.min(items.length - 1, index + d))];
+      if (next) setCurrentId(next.id);
+    },
+    [items, index],
+  );
 
   const done = useCallback(
     (id: string, msg: string) => {
-      setItems((list) => list.filter((x) => x.id !== id));
-      setIndex((i) => Math.max(0, Math.min(i, items.length - 2)));
+      // move to the next draft (or the previous one at the end) before this one leaves the list
+      const at = items.findIndex((x) => x.id === id);
+      const next = items[at + 1] ?? items[at - 1];
+      setCurrentId(next?.id ?? null);
+      setHandled((h) => new Set(h).add(id));
       setNotice(msg);
       setError(null);
       setRewriting(false);
-      if (items.length <= 1) router.refresh();
     },
-    [items.length, router],
+    [items],
   );
 
   const approve = useCallback(() => {
     if (!item || !edit || item.status !== "awaiting_review" || pending) return;
     if (liveIssues.length) return setError(`Fix before approving: ${liveIssues.join(". ")}`);
     start(async () => {
-      const r = await approveDraft({ id: item.id, body: edit.body, subject: item.stepType === "email" ? edit.subject : null });
+      const r = await approveDraft({ id: item.id, body: edit.body, subject: item.stepType === "email" && !item.threaded ? edit.subject : null });
       if (r.ok) done(item.id, `Approved: ${item.lead.name}`);
       else setError(r.error);
     });
@@ -92,8 +119,11 @@ export function ApprovalQueue({ items: initial, filter, now }: { items: QueueIte
     });
   }, [item, pending, done]);
 
-  const apply = (id: string, r: { body?: string; subject?: string | null; rationale?: string; issues?: string[] }, status = "awaiting_review") => {
-    setItems((list) => list.map((x) => (x.id === id ? { ...x, status, body: r.body ?? x.body, subject: r.subject ?? x.subject, rationale: r.rationale ?? x.rationale, issues: r.issues ?? [], error: null } : x)));
+  const apply = (id: string, r: { body?: string; subject?: string | null; rationale?: string; issues?: string[] }) => {
+    setPatched((p) => ({
+      ...p,
+      [id]: { ...p[id], status: "awaiting_review", ...(r.body !== undefined ? { body: r.body } : {}), ...(r.subject !== undefined ? { subject: r.subject } : {}), rationale: r.rationale ?? null, issues: r.issues ?? [], error: null },
+    }));
     setEdits((e) => {
       const next = { ...e };
       delete next[id];
@@ -284,15 +314,21 @@ export function ApprovalQueue({ items: initial, filter, now }: { items: QueueIte
 
           {item.status === "awaiting_review" ? (
             <>
-              {item.stepType === "email" && (
-                <input
-                  value={edit.subject}
-                  onChange={(e) => setEdit({ subject: e.target.value })}
-                  aria-label="Subject"
-                  placeholder="Subject"
-                  className="mt-4 h-10 w-full bg-fill px-3 text-sm font-medium outline-none focus:bg-fill-2"
-                />
-              )}
+              {item.stepType === "email" &&
+                (item.threaded ? (
+                  <div className="mt-4 text-[13px]">
+                    <span className="font-medium">{item.subject}</span>
+                    <span className="text-muted"> · replies in the same thread, so it keeps the thread&apos;s subject</span>
+                  </div>
+                ) : (
+                  <input
+                    value={edit.subject}
+                    onChange={(e) => setEdit({ subject: e.target.value })}
+                    aria-label="Subject"
+                    placeholder="Subject"
+                    className="mt-4 h-10 w-full bg-fill px-3 text-sm font-medium outline-none focus:bg-fill-2"
+                  />
+                ))}
               <textarea
                 ref={bodyRef}
                 value={edit.body}
@@ -358,7 +394,10 @@ export function ApprovalQueue({ items: initial, filter, now }: { items: QueueIte
           ) : (
             <div className="mt-4 bg-fill p-4 text-sm">
               {item.status === "pending_generation" ? (
-                <p>Claude hasn&apos;t written this one yet. The background job picks it up within a minute or two.</p>
+                <p>
+                  Claude hasn&apos;t written this one yet. The background job picks it up within a minute or two
+                  {item.error ? ` (${item.error.charAt(0).toLowerCase()}${item.error.slice(1)})` : ""}.
+                </p>
               ) : (
                 <p>Claude couldn&apos;t write this draft{item.error ? `: ${item.error}` : "."}</p>
               )}
