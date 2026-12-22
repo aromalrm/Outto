@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 
-const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks", "/api/cron"];
+// API and MCP requests carry their own key, checked in the route
+const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks", "/api/cron", "/api/v1", "/api/mcp"];
 
 function isPublic(pathname: string) {
   return PUBLIC.some((p) => (p === "/" ? pathname === "/" : pathname === p || pathname.startsWith(p + "/")));
