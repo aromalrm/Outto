@@ -65,3 +65,29 @@ export type UnipileAccount = {
 export function getAccount(id: string) {
   return call<UnipileAccount>(`/accounts/${encodeURIComponent(id)}`);
 }
+
+export type SearchPage<T> = {
+  object?: string;
+  items: T[];
+  cursor?: string | null;
+  paging?: { start?: number; page_count?: number; total_count?: number | null };
+};
+
+/**
+ * People search through a connected LinkedIn account. Unipile accepts a LinkedIn
+ * search URL as-is (classic, Sales Navigator or Recruiter) and pages with a cursor.
+ */
+export function searchLinkedinPeople<T>(opts: {
+  accountId: string;
+  api: "classic" | "sales_navigator" | "recruiter";
+  url: string;
+  cursor?: string | null;
+  limit: number;
+}) {
+  const q = new URLSearchParams({ account_id: opts.accountId, limit: String(opts.limit) });
+  if (opts.cursor) q.set("cursor", opts.cursor);
+  return call<SearchPage<T>>(`/linkedin/search?${q}`, {
+    method: "POST",
+    body: JSON.stringify({ api: opts.api, category: "people", url: opts.url }),
+  });
+}

@@ -13,6 +13,7 @@ const LeadInputSchema = z.object({
   title: s,
   email: z.string().max(320).nullable(),
   linkedin_url: z.string().max(500).nullable(),
+  linkedin_provider_id: z.string().max(120).nullable().optional(),
   location: s,
   company_name: s,
   company_domain: z.string().max(255).nullable(),

@@ -9,6 +9,8 @@ export type LeadInput = {
   title: string | null;
   email: string | null;
   linkedin_url: string | null;
+  /** LinkedIn member id (ACo…/ACw…), when known; case-sensitive */
+  linkedin_provider_id?: string | null;
   location: string | null;
   company_name: string | null;
   company_domain: string | null;
