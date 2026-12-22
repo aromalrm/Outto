@@ -1,10 +1,14 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
-import { env } from "@/lib/env";
+import { anthropicConfigured, env } from "@/lib/env";
 import { completeConnect, updateSenderStatus } from "@/lib/services/senders";
 import { createAdminClient } from "@/lib/supabase/server";
 import { ingestEmail, ingestLinkedin } from "@/lib/inbox/ingest";
 import { parseEmailWebhook, parseMessagingWebhook } from "@/lib/inbox/parse";
+import { processNow } from "@/lib/inbox/process";
+
+// a new reply is labeled and answered right after the response; the drafts job picks up anything missed
+export const maxDuration = 300;
 
 function validSecret(given: string | null) {
   if (!env.unipileWebhookSecret || !given) return false;
@@ -41,6 +45,10 @@ export async function POST(request: NextRequest) {
     if (li || em) {
       const db = createAdminClient();
       const r = li ? await ingestLinkedin(db, li) : await ingestEmail(db, em!);
+      if (r.status === "recorded" && r.inbound && anthropicConfigured) {
+        const deadline = Date.now() + 290_000;
+        after(() => processNow(db, [r.messageId], deadline));
+      }
       return NextResponse.json({ ok: true, status: r.status });
     }
     const acct = body.AccountStatus as { account_id?: string; message?: string } | undefined;

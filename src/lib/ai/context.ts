@@ -94,8 +94,8 @@ How to write:
 
 Also give the reviewer a one-sentence rationale: what you referenced and why.`;
 
-const tag = (name: string, body: string | null | undefined) => (body && body.trim() ? `<${name}>\n${body.trim()}\n</${name}>` : "");
-const lines = (pairs: [string, string | null | undefined][]) =>
+export const tag = (name: string, body: string | null | undefined) => (body && body.trim() ? `<${name}>\n${body.trim()}\n</${name}>` : "");
+export const lines = (pairs: [string, string | null | undefined][]) =>
   pairs
     .filter(([, v]) => v && String(v).trim())
     .map(([k, v]) => `${k}: ${String(v).trim()}`)
