@@ -17,7 +17,7 @@ Next.js 16 (App Router, Cache Components) · Supabase (Postgres, Auth, RLS) · U
 5. `pnpm dev`
 
 ## Scheduler
-`vercel.json` runs `POST /api/cron/tick` and `POST /api/cron/drafts` every minute, and `POST /api/cron/inbox` every 5 minutes (every-minute schedules need a Pro plan; Hobby allows every 15 minutes).
+`vercel.json` runs `POST /api/cron/tick` and `POST /api/cron/drafts` every minute, and `POST /api/cron/inbox` and `POST /api/cron/hubspot` every 5 minutes (every-minute schedules need a Pro plan; Hobby allows every 15 minutes).
 Set `CRON_SECRET` in the Vercel project; Vercel sends it as a bearer token. Each tick:
 
 1. fails sends that were interrupted mid-flight (never retried, to avoid double sends)
@@ -57,6 +57,19 @@ Replies are approved in the inbox and sent right away through the thread's sende
 
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
 
+## HubSpot
+Set `HUBSPOT_ACCESS_TOKEN` (a private app token with contacts, companies, deals and notes read/write), then turn on sync as an admin in **Settings → HubSpot**.
+
+- **Before enrolling:** with sync on, adding a list to a campaign first checks HubSpot. Customers (contact or company lifecycle stage) and people with an open deal (an associated deal that isn't closed, or the opportunity stage) are suppressed and skipped. If HubSpot can't be reached, nobody is added. **Leads → Check HubSpot** runs the same check by hand.
+- **Activity:** invites, LinkedIn messages and emails sent, replies received and sent, and meetings booked are logged on the contact as notes or emails, about every 5 minutes. A contact is found by email, or created (turn off "create contacts without email" to skip people with no email). Failures retry with backoff; **Retry failed** sends them again.
+- **Interested:** labelling a reply interested sets the contact's lead status (default In progress) and can create a deal in the pipeline and stage you choose.
+
+## Meetings
+Mark a thread booked in the inbox, or let Calendly or Cal.com do it. Set `BOOKING_WEBHOOK_SECRET` (16+ characters) and create a webhook in either tool, signed with that secret, pointing at the URL shown in **Settings** (`/api/webhooks/calendly` or `/api/webhooks/cal-com`). When an attendee's email matches a lead, Outto marks them booked, stops their sequence and logs it to HubSpot. Reschedules replace the earlier booking; cancellations clear the tag if nothing else is booked.
+
+## Analytics
+**Analytics** shows team totals for 7, 30 or 90 days; per campaign, invite acceptance and reply, interested and meeting rates of the people contacted; per step, how many reached it and where they stopped; and per sender, today's usage against the daily cap.
+
 ## Status
 | Phase | Scope | State |
 |---|---|---|
@@ -65,4 +78,5 @@ The first person to sign in becomes the admin. Everyone after that needs an invi
 | P2 | Campaigns: brief, sequence builder with preview, enrollment, launch/pause, scheduler with limits and warm-up, basic approvals | Built (scheduler not yet run against live Unipile accounts) |
 | P3 | AI drafts from profile, posts, company and brief; approval queue with shortcuts; 24h draft-ahead; AI previews in the builder | Built (Claude and Unipile profile/posts not yet run with live keys) |
 | P4 | Inbox: Unipile webhooks and sync, stop-on-reply, sentiment, opt-out suppression, reply drafts, Slack alerts | Built (not yet run against live Unipile, Claude or Slack) |
-| P5–P6 | HubSpot and analytics, agent layer | Planned |
+| P5 | HubSpot check before enrollment (customers, open deals), activity sync, lead status and deals; Calendly / Cal.com bookings; analytics | Built (HubSpot, Calendly and Cal.com not yet run against live accounts) |
+| P6 | Agent layer | Planned |

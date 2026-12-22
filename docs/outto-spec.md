@@ -146,7 +146,7 @@ Next.js (Vercel) ── UI + server actions + route handlers
 | **P2 Campaigns** | Brief, linear builder plus branches, enrollment, scheduler and limits, templates |
 | **P3 AI + approvals** | Claude drafting with context, approval queue, previews |
 | **P4 Inbox** | Unipile message sync, unified inbox, sentiment, reply drafts, Slack alerts, stop-on-reply |
-| **P5 HubSpot + analytics** | Activity logging, deal creation, dashboards |
+| **P5 HubSpot + analytics** | Activity logging, deal creation, dashboards (built) |
 | **P6 Agent layer** | REST API + MCP server on the service layer, Clay subroutines |
 
 ## 7. Design system (boat.dev style, monochrome)
@@ -224,4 +224,4 @@ When done, the user lands on the dashboard with a "Create your first campaign ->
 
 ## 8. Resolved
 - Hero illustration: paper planes flying over a pixel horizon.
-- Name: Outto, with a pixel paper-plane logomark.
+- Name: Outto. The logo is a bold wordmark where the "O" is an outlined pill (`src/components/ui/logo.tsx`); the app icon is a white pill on black.
