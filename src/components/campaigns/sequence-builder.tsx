@@ -17,7 +17,7 @@ import {
   type StepType,
 } from "@/lib/campaigns/steps";
 import { VARIABLES, renderTemplate, type TemplateVars } from "@/lib/campaigns/template";
-import { saveSequence, previewLeads, type PreviewLead } from "@/lib/services/sequence-actions";
+import { saveSequence, previewLeads, previewAiStep, type PreviewLead } from "@/lib/services/sequence-actions";
 import { cn } from "@/lib/cn";
 
 type Cfg = Record<string, unknown>;
@@ -241,7 +241,7 @@ function StepEditor({
             Add a note
           </label>
           {note ? (
-            <ContentEditor value={note} onChange={(v) => set({ note: v })} max={INVITE_NOTE_MAX} campaignId={campaignId} />
+            <ContentEditor value={note} onChange={(v) => set({ note: v })} max={INVITE_NOTE_MAX} campaignId={campaignId} kind="invite" position={[index + 1, steps.length]} />
           ) : (
             <p className="text-sm text-muted">Invites without a note are accepted about as often and need no approval.</p>
           )}
@@ -275,7 +275,7 @@ function StepEditor({
         </div>
       );
     case "message":
-      return <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} />;
+      return <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} kind="message" position={[index + 1, steps.length]} />;
     case "email":
       return (
         <div className="space-y-4">
@@ -283,7 +283,7 @@ function StepEditor({
             <Label htmlFor="subject">Subject</Label>
             <Input id="subject" value={(c.subject as string) ?? ""} maxLength={300} onChange={(e) => set({ subject: e.target.value })} className="bg-paper" placeholder="Quick question, {{first_name|there}}" />
           </div>
-          <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} subject={c.subject as string} />
+          <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} subject={c.subject as string} kind="email" position={[index + 1, steps.length]} />
           <label className="flex items-center gap-2 text-[13px]">
             <input type="checkbox" className="accent-ink" checked={!!c.new_thread} onChange={(e) => set({ new_thread: e.target.checked })} />
             Start a new thread (otherwise replies in the thread of the previous email)
@@ -340,12 +340,16 @@ function ContentEditor({
   max,
   campaignId,
   subject,
+  kind,
+  position,
 }: {
   value: Content;
   onChange: (v: Content) => void;
   max?: number;
   campaignId: string;
   subject?: string;
+  kind: "invite" | "message" | "email";
+  position: [number, number];
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const insert = (name: string) => {
@@ -409,12 +413,87 @@ function ContentEditor({
             className="w-full resize-y bg-paper p-3 text-sm outline-none placeholder:text-faint focus:bg-fill-2"
           />
           <p className="text-[12px] text-muted">
-            Drafted from the brief, their profile, recent posts and company. Every draft waits for approval. AI drafting
-            switches on in phase 3.
+            Claude drafts each message from the brief, their profile, recent posts and company. Every draft waits for approval.
           </p>
         </>
       )}
-      {value.mode === "template" && <Preview template={value.template} subject={subject} campaignId={campaignId} />}
+      {value.mode === "template" ? (
+        <Preview template={value.template} subject={subject} campaignId={campaignId} />
+      ) : (
+        <AiPreview instructions={value.prompt} campaignId={campaignId} kind={kind} position={position} />
+      )}
+    </div>
+  );
+}
+
+type AiResult = Awaited<ReturnType<typeof previewAiStep>>;
+
+/** Writes one sample with Claude for a real lead. Uses stored profile and posts; nothing is saved or sent. */
+function AiPreview({ instructions, campaignId, kind, position }: { instructions: string; campaignId: string; kind: "invite" | "message" | "email"; position: [number, number] }) {
+  const [q, setQ] = useState("");
+  const [leads, setLeads] = useState<PreviewLead[]>([]);
+  const [pick, setPick] = useState("");
+  const [result, setResult] = useState<AiResult | null>(null);
+  const [, startSearch] = useTransition();
+  const [writing, startWrite] = useTransition();
+
+  useEffect(() => {
+    const t = setTimeout(
+      () =>
+        startSearch(async () => {
+          try {
+            setLeads(await previewLeads(q, campaignId));
+          } catch {
+            setLeads([]);
+          }
+        }),
+      q ? 250 : 0,
+    );
+    return () => clearTimeout(t);
+  }, [q, campaignId]);
+
+  const lead = leads.find((l) => l.id === pick) ?? leads[0];
+  const write = () =>
+    lead &&
+    startWrite(async () => {
+      try {
+        setResult(await previewAiStep({ campaignId, leadId: lead.id, stepType: kind, instructions, stepNumber: position[0], stepCount: position[1] }));
+      } catch {
+        setResult({ ok: false, error: "Couldn't reach the server. Try again." });
+      }
+    });
+
+  return (
+    <div className="border-t border-line pt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[11px] uppercase text-muted">Sample for</span>
+        <Select value={lead?.id ?? ""} onChange={(e) => setPick(e.target.value)} className="h-7 max-w-[260px] bg-paper text-[12px]" aria-label="Preview lead">
+          {!leads.length && <option value="">Add leads to preview</option>}
+          {leads.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.label}
+            </option>
+          ))}
+        </Select>
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a lead" className="h-7 max-w-[160px] bg-paper text-[12px]" />
+        <Button size="sm" variant="secondary" onClick={write} disabled={!lead || writing}>
+          {writing ? "Writing…" : result ? "Write another" : "Write a sample"}
+        </Button>
+      </div>
+      {result && !result.ok && <p className="mt-2 border-l-2 border-ink pl-3 text-[12px]">{result.error}</p>}
+      {result?.ok && (
+        <>
+          <div className="mt-3 bg-paper p-4 text-sm">
+            {result.subject && <div className="mb-2 border-b border-line pb-2 font-medium">{result.subject}</div>}
+            <div className="whitespace-pre-wrap">{result.body}</div>
+          </div>
+          <p className="mt-2 text-[12px] text-muted">
+            Why: {result.rationale}
+            {!result.hasProfile && " No stored profile for this lead yet; live drafts fetch it first."}
+            {result.issues.length > 0 && <span className="text-ink"> {result.issues.join(". ")}.</span>}
+          </p>
+        </>
+      )}
     </div>
   );
 }

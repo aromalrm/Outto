@@ -136,6 +136,38 @@ export async function loadDraftContext(db: Db, draftId: string, now = new Date()
   return { draft: d, ctx, step, leadId: lead.id };
 }
 
+/** Context for a builder preview: stored lead data only (no Unipile fetch), no earlier messages. */
+export async function previewContext(
+  db: Db,
+  opts: { campaignId: string; leadId: string; stepType: DraftContext["stepType"]; instructions: string; stepNumber: number; stepCount: number; senderName: string | null },
+): Promise<DraftContext> {
+  const [{ data: campaign }, { data: leadRow }, { data: enr }] = await Promise.all([
+    db.from("campaigns").select("name, brief").eq("id", opts.campaignId).single(),
+    db.from("leads").select(LEAD_COLS).eq("id", opts.leadId).single(),
+    db.from("enrollments").select("connected_at").eq("campaign_id", opts.campaignId).eq("lead_id", opts.leadId).maybeSingle(),
+  ]);
+  const lead = leadRow as unknown as LeadRow | null;
+  if (!lead) throw new DraftGenerationError("Lead not found", false);
+  const enrich = lead.company?.enrichment ?? {};
+  return {
+    stepType: opts.stepType,
+    stepNumber: opts.stepNumber,
+    stepCount: opts.stepCount,
+    instructions: opts.instructions,
+    brief: (campaign?.brief ?? {}) as Brief,
+    campaignName: campaign?.name ?? "",
+    sender: { name: opts.senderName },
+    lead: { full_name: lead.full_name, first_name: lead.first_name, title: lead.title, location: lead.location },
+    company: lead.company
+      ? { name: lead.company.name, domain: lead.company.domain, industry: lead.company.industry, size: lead.company.size, description: (enrich.short_description as string | undefined) ?? null }
+      : null,
+    profile: lead.profile ?? (lead.properties?.headline ? { headline: lead.properties.headline as string } : null),
+    posts: lead.recent_posts?.items ?? [],
+    earlier: [],
+    connected: opts.stepType === "message" || !!enr?.connected_at,
+  };
+}
+
 /** Builds context, calls Claude (one retry for an over-long invite note) and returns the result. */
 export async function writeDraft(ctx: DraftContext) {
   const prompt = buildDraftPrompt(ctx);

@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { DraftGenerationError } from "@/lib/ai/claude";
+import { previewContext, writeDraft } from "@/lib/ai/drafts";
+import { anthropicConfigured, env } from "@/lib/env";
 import { STEP_CHANNEL, STEP_TYPES, StepConfig, type StepType } from "@/lib/campaigns/steps";
 import { leadVars, type TemplateVars } from "@/lib/campaigns/template";
 import { safeSearch } from "@/lib/services/leads";
@@ -50,4 +53,35 @@ export async function previewLeads(q: string, campaignId?: string): Promise<Prev
       vars: leadVars(lead, { full_name: me.full_name }),
     };
   });
+}
+
+/** Writes a sample AI message for one lead from the step as currently edited. Nothing is saved or sent. */
+export async function previewAiStep(input: {
+  campaignId: string;
+  leadId: string;
+  stepType: "invite" | "message" | "email";
+  instructions: string;
+  stepNumber: number;
+  stepCount: number;
+}): Promise<{ ok: true; body: string; subject: string | null; rationale: string; issues: string[]; usedPosts: number; hasProfile: boolean } | { ok: false; error: string }> {
+  const me = await requireUser();
+  const v = z
+    .object({
+      campaignId: z.uuid(),
+      leadId: z.uuid(),
+      stepType: z.enum(["invite", "message", "email"]),
+      instructions: z.string().max(4000),
+      stepNumber: z.number().int().min(1).max(100),
+      stepCount: z.number().int().min(1).max(100),
+    })
+    .parse(input);
+  if (!anthropicConfigured) return { ok: false, error: "Add ANTHROPIC_API_KEY to preview AI steps." };
+  if (!env.supabaseServiceKey) return { ok: false, error: "Add SUPABASE_SECRET_KEY to preview AI steps." };
+  try {
+    const ctx = await previewContext(createAdminClient(), { ...v, senderName: me.full_name ?? null });
+    const out = await writeDraft(ctx);
+    return { ok: true, body: out.body, subject: out.subject, rationale: out.rationale, issues: out.issues, usedPosts: ctx.posts.length, hasProfile: !!ctx.profile };
+  } catch (err) {
+    return { ok: false, error: err instanceof DraftGenerationError ? err.message : "Claude could not write a preview. Try again." };
+  }
 }

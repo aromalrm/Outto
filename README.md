@@ -10,7 +10,7 @@ Next.js 16 (App Router, Cache Components) · Supabase (Postgres, Auth, RLS) · U
 
 ## Setup
 1. `pnpm install`
-2. Copy `.env.example` to `.env.local` and fill in the Supabase and Unipile values.
+2. Copy `.env.example` to `.env.local` and fill in the Supabase, Unipile and `ANTHROPIC_API_KEY` values (create a key in the Claude Console).
 3. Apply the schema: `supabase db push` (or run `supabase/migrations/*.sql` in order in the SQL editor).
    Already applied to the Supabase project **Outto** (`kmrqqlwqbwvlsyfyplyi`, ap-south-1).
 4. In Supabase Auth, enable Email (magic link) and Google. Add `<app-url>/auth/callback` to the redirect URLs.
@@ -33,7 +33,7 @@ Run one tick by hand (locally or against a deployment):
 curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/tick
 ```
 
-The drafts job writes pending AI drafts with Claude (a few at a time, three tries, then the draft shows as failed in Approvals with a retry). It needs `ANTHROPIC_API_KEY`.
+The drafts job writes pending AI drafts with Claude (a few at a time, three tries, then the draft shows as failed in Approvals with a retry). It needs `ANTHROPIC_API_KEY`. Drafts use a mid-tier Claude model (`claude-sonnet-5-6`, set in `src/lib/ai/claude.ts`) at medium effort, with server-side fallback when a request is declined.
 
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
 
@@ -43,5 +43,6 @@ The first person to sign in becomes the admin. Everyone after that needs an invi
 | P0 | App, design system, landing, sign-in, onboarding, schema and RLS, invites, Unipile sender connect and health | Built |
 | P1 | Leads: lists, CSV import, LinkedIn/Sales Nav search import, suppressions, Apollo enrichment, HubSpot duplicate check | Built (LinkedIn search, Apollo and HubSpot not yet run against live accounts) |
 | P2 | Campaigns: brief, sequence builder with preview, enrollment, launch/pause, scheduler with limits and warm-up, basic approvals | Built (scheduler not yet run against live Unipile accounts) |
-| P3 | AI drafting, full approval queue | Next |
-| P4–P6 | Inbox, HubSpot and analytics, agent layer | Planned |
+| P3 | AI drafts from profile, posts, company and brief; approval queue with shortcuts; 24h draft-ahead; AI previews in the builder | Built (Claude and Unipile profile/posts not yet run with live keys) |
+| P4 | Inbox, sentiment, reply drafts, Slack alerts | Next |
+| P5–P6 | HubSpot and analytics, agent layer | Planned |
