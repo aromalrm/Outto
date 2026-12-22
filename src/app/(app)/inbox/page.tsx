@@ -67,7 +67,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         <div className="mt-6">
           <EmptyState
             title={filter === "needs_reply" ? "Nothing waiting" : "No conversations yet"}
-            body="Replies to your campaigns land here as they arrive, labeled and with a reply drafted. Connect the inbox webhooks in Settings for instant delivery; otherwise it syncs every 5 minutes."
+            body="Replies to your campaigns land here as they arrive, labeled and with a reply drafted. Connect the inbox webhooks in Settings for instant delivery; otherwise it syncs every 15 minutes."
           />
         </div>
       ) : (

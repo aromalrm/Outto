@@ -17,7 +17,7 @@ Next.js 16 (App Router, Cache Components) · Supabase (Postgres, Auth, RLS) · U
 5. `pnpm dev`
 
 ## Scheduler
-`vercel.json` runs `POST /api/cron/tick` and `POST /api/cron/drafts` every minute, and `POST /api/cron/inbox` and `POST /api/cron/hubspot` every 5 minutes (every-minute schedules need a Pro plan; Hobby allows every 15 minutes).
+`vercel.json` runs `POST /api/cron/tick`, `/api/cron/drafts`, `/api/cron/inbox` and `/api/cron/hubspot` every 15 minutes, the most often the Hobby plan allows (Hobby also starts each run at a random point in a 15-minute window). Each tick keeps working for about 4 minutes, giving every sender another turn whenever the gap between its actions allows, so a sender still reaches its daily caps. On Pro you can set the tick and drafts schedules to every minute and the other two to every 5 minutes.
 Set `CRON_SECRET` in the Vercel project; Vercel sends it as a bearer token. Each tick:
 
 1. fails sends that were interrupted mid-flight (never retried, to avoid double sends)
@@ -42,7 +42,7 @@ Before writing, the job reads the lead's LinkedIn profile and recent posts if th
 Follow-up emails that reply in a thread keep the thread's subject ("Re: …"); Claude writes only the body. A fixed Subject on an AI email step is used as is; leave it empty to let Claude write one.
 
 ## Inbox
-Replies reach Outto two ways: Unipile webhooks (instant) and a sync every 5 minutes that pulls each sender's recent LinkedIn chats and emails, in case a webhook is missed. To turn on the webhooks, set `UNIPILE_WEBHOOK_SECRET` and `NEXT_PUBLIC_APP_URL` (the public https address), then click **Settings → Inbox webhooks → Connect** as an admin. Only conversations with leads in Outto are kept; group chats and other mail are ignored.
+Replies reach Outto two ways: Unipile webhooks (instant) and a sync every 15 minutes that pulls each sender's recent LinkedIn chats and emails, in case a webhook is missed. To turn on the webhooks, set `UNIPILE_WEBHOOK_SECRET` and `NEXT_PUBLIC_APP_URL` (the public https address), then click **Settings → Inbox webhooks → Connect** as an admin. Only conversations with leads in Outto are kept; group chats and other mail are ignored.
 
 When a lead replies on any channel:
 1. Their live sequence stops.
@@ -63,7 +63,7 @@ The first person to sign in becomes the admin. Everyone after that needs an invi
 Set `HUBSPOT_ACCESS_TOKEN` (a private app token with contacts, companies, deals and notes read/write), then turn on sync as an admin in **Settings → HubSpot**.
 
 - **Before enrolling:** with sync on, adding a list to a campaign first checks HubSpot. Customers (contact or company lifecycle stage) and people with an open deal (an associated deal that isn't closed, or the opportunity stage) are suppressed and skipped. If HubSpot can't be reached, nobody is added. **Leads → Check HubSpot** runs the same check by hand.
-- **Activity:** invites, LinkedIn messages and emails sent, replies received and sent, and meetings booked are logged on the contact as notes or emails, about every 5 minutes. A contact is found by email, or created if there is none. Leads with no email are skipped unless you turn on "log LinkedIn leads without an email": then they are matched by name and company, and a contact is created only when nothing matches. When several contacts share the name, the lead is skipped rather than guessed. Failures retry with backoff; **Retry failed** sends them again.
+- **Activity:** invites, LinkedIn messages and emails sent, replies received and sent, and meetings booked are logged on the contact as notes or emails, about every 15 minutes. A contact is found by email, or created if there is none. Leads with no email are skipped unless you turn on "log LinkedIn leads without an email": then they are matched by name and company, and a contact is created only when nothing matches. When several contacts share the name, the lead is skipped rather than guessed. Failures retry with backoff; **Retry failed** sends them again.
 - **Interested:** labelling a reply interested sets the contact's lead status (default In progress), but only from an empty, New, Open, Attempted to contact or Bad timing status, so a rep's progress is never undone. It can also create a deal in the pipeline and stage you choose; if the contact already has an open deal, Outto links that one instead.
 
 ## Meetings

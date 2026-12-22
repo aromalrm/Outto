@@ -11,7 +11,7 @@ export function InboxWebhooks() {
     <div className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
       <div>
         <div className="font-medium">Inbox webhooks</div>
-        <div className="text-[13px] text-muted">Sends new LinkedIn messages and emails to Outto as they arrive. Without them the inbox still syncs every 5 minutes.</div>
+        <div className="text-[13px] text-muted">Sends new LinkedIn messages and emails to Outto as they arrive. Without them the inbox still syncs every 15 minutes.</div>
         {msg && <div className="mt-1 text-[13px]">{msg}</div>}
       </div>
       <Button

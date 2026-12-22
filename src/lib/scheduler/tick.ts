@@ -539,5 +539,18 @@ export async function runTick(opts: { budgetMs?: number } = {}): Promise<TickRep
   await advanceEnrollments(db, now, report);
   await queueApprovedDrafts(db, now, report);
   await executeTasks(db, now, deadline, report);
+  // runs come every 15 minutes on Hobby: keep giving senders turns while the gap between actions allows,
+  // so a sender isn't held to one action per run. claim_task enforces the gap, caps and window each time.
+  while (Date.now() + LOOP_PAUSE_MS + 60_000 < deadline && (await hasDueTasks(db))) {
+    await new Promise((r) => setTimeout(r, LOOP_PAUSE_MS));
+    await executeTasks(db, new Date(), deadline, report);
+  }
   return report;
+}
+
+const LOOP_PAUSE_MS = 20_000;
+
+async function hasDueTasks(db: Db) {
+  const { count } = await db.from("tasks").select("id", { count: "exact", head: true }).eq("status", "queued").lte("run_at", new Date().toISOString());
+  return (count ?? 0) > 0;
 }

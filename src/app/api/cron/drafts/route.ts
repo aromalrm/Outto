@@ -6,7 +6,7 @@ import { anthropicConfigured, env } from "@/lib/env";
 export const maxDuration = 300;
 
 /**
- * Claude work, every minute (Vercel schedule in vercel.json): new replies (label, opt-out, Slack, reply draft)
+ * Claude work, every 15 minutes (Vercel schedule in vercel.json): new replies (label, opt-out, Slack, reply draft)
  * and pending sequence drafts run side by side, so a burst of replies doesn't hold sequence drafts back.
  */
 async function handle(req: Request) {
