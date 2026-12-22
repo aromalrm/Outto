@@ -105,13 +105,15 @@ export default async function SendersPage({ searchParams }: { searchParams: Prom
                 </div>
                 <div className="flex items-start gap-2">
                   {s.status === "needs_reauth" && <ConnectButton channel={s.channel} label="Reconnect" size="sm" />}
-                  <form action={setSenderPaused}>
-                    <input type="hidden" name="id" value={s.id} />
-                    <input type="hidden" name="paused" value={s.status === "paused" ? "0" : "1"} />
-                    <Button variant="secondary" size="sm">
-                      {s.status === "paused" ? "Resume" : "Pause"}
-                    </Button>
-                  </form>
+                  {(s.status === "ok" || s.status === "paused") && (
+                    <form action={setSenderPaused}>
+                      <input type="hidden" name="id" value={s.id} />
+                      <input type="hidden" name="paused" value={s.status === "paused" ? "0" : "1"} />
+                      <Button variant="secondary" size="sm">
+                        {s.status === "paused" ? "Resume" : "Pause"}
+                      </Button>
+                    </form>
+                  )}
                 </div>
               </div>
             );

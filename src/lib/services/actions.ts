@@ -11,7 +11,9 @@ import { UnipileError } from "@/lib/unipile";
 export async function connectSender(form: FormData) {
   const user = await requireUser();
   const channel = z.enum(["linkedin", "email"]).parse(form.get("channel"));
-  const returnTo = String(form.get("returnTo") || "/senders");
+  // only a path inside the app: Unipile sends the person back here after connecting
+  const asked = String(form.get("returnTo") || "/senders");
+  const returnTo = asked.startsWith("/") && !asked.startsWith("//") && !asked.includes("\\") ? asked : "/senders";
   let url: string;
   try {
     url = await startConnect(user.id, channel, returnTo);
@@ -29,7 +31,13 @@ export async function setSenderPaused(form: FormData) {
   const id = z.uuid().parse(form.get("id"));
   const paused = form.get("paused") === "1";
   const supabase = await createClient();
-  await supabase.from("sender_accounts").update({ status: paused ? "paused" : "ok" }).eq("id", id);
+  // pause only a healthy sender, and resume only a paused one: never mark a sender that needs
+  // reconnecting as healthy, or the scheduler would send through a broken account
+  await supabase
+    .from("sender_accounts")
+    .update({ status: paused ? "paused" : "ok" })
+    .eq("id", id)
+    .eq("status", paused ? "ok" : "paused");
   revalidatePath("/senders");
 }
 

@@ -42,6 +42,8 @@ export async function importBatch(listId: string, rows: unknown[], source = "csv
   await requireUser();
   const list = z.uuid().parse(listId);
   const leads = z.array(LeadInputSchema).max(250).parse(rows);
+  // server actions take any argument from the browser: only known sources
+  source = z.enum(["csv", "api", "search", "manual"]).parse(source);
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("import_leads", { p_list_id: list, p_rows: leads, p_source: source });
   if (error) throw new Error(error.message);

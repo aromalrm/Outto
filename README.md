@@ -27,6 +27,8 @@ Set `CRON_SECRET` in the Vercel project; Vercel sends it as a bearer token. Each
 4. turns approved drafts into tasks
 5. runs at most one task per sender, inside its sending window, within daily/weekly caps, warm-up and the random gap
 
+A message or email whose send times out or gets a server error from Unipile is not retried: it may have gone out, so the lead's sequence stops ("Send interrupted") and the draft says to check LinkedIn or the mailbox. Sends that Unipile refused, and invites, retry with backoff. Suppressing someone (by lead, email, LinkedIn URL or domain) stops their live sequences right away, and every send checks suppressions once more just before it goes out.
+
 Run one tick by hand (locally or against a deployment):
 
 ```bash

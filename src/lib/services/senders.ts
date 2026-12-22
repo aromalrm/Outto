@@ -138,8 +138,11 @@ export async function updateSenderStatus(accountId: string, message: string) {
         ? "connecting"
         : "needs_reauth";
   const admin = createAdminClient();
-  await admin
+  let q = admin
     .from("sender_accounts")
     .update({ status, status_detail: message, last_synced_at: new Date().toISOString() })
     .eq("unipile_account_id", accountId);
+  // a healthy report doesn't undo a pause someone chose; a broken account still shows as broken
+  if (status === "ok" || status === "connecting") q = q.neq("status", "paused");
+  await q;
 }
