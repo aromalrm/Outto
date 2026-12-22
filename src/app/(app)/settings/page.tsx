@@ -11,19 +11,23 @@ import { HubspotPanel } from "./hubspot-panel";
 import { loadHubspotPanel } from "@/lib/services/hubspot";
 import { listApiKeys } from "@/lib/services/api-keys";
 import { ApiKeys } from "./api-keys";
+import { listClaySubroutines, recentClayRuns } from "@/lib/services/clay";
+import { ClayPanel } from "./clay-panel";
 
 export const metadata = { title: "Settings · Outto" };
 
 export default async function SettingsPage() {
   const me = await requireUser();
   const supabase = await createClient();
-  const [{ data: users }, { data: invites }, hubspot, apiKeys] = await Promise.all([
+  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns] = await Promise.all([
     supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
     me.role === "admin"
       ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
       : Promise.resolve({ data: [] as { email: string; role: string; created_at: string }[] }),
     loadHubspotPanel(),
     listApiKeys(me.id),
+    listClaySubroutines(),
+    recentClayRuns(),
   ]);
 
   return (
@@ -75,6 +79,7 @@ export default async function SettingsPage() {
           ))}
           {me.role === "admin" && <InboxWebhooks />}
           <HubspotPanel panel={hubspot} admin={me.role === "admin"} />
+          <ClayPanel subroutines={clay} runs={clayRuns} admin={me.role === "admin"} />
           <div className="py-3 text-sm">
             <div className="font-medium">Booking webhooks</div>
             <div className="text-[13px] text-muted">

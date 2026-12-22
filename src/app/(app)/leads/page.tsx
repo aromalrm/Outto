@@ -6,7 +6,8 @@ import { listLeads, listLists, totalLeads } from "@/lib/services/leads";
 import { createList, deleteList } from "@/lib/services/lead-actions";
 import { LeadsTable } from "@/components/leads/leads-table";
 import { cn } from "@/lib/cn";
-import { apolloConfigured, hubspotConfigured } from "@/lib/env";
+import { apolloConfigured, env, hubspotConfigured } from "@/lib/env";
+import { listClaySubroutines } from "@/lib/services/clay";
 
 export const metadata = { title: "Leads · Outto" };
 
@@ -15,10 +16,11 @@ type SP = { q?: string; list?: string; page?: string; error?: string; imported?:
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const listId = sp.list && /^[0-9a-f-]{36}$/.test(sp.list) ? sp.list : undefined;
-  const [leads, lists, total] = await Promise.all([
+  const [leads, lists, total, clay] = await Promise.all([
     listLeads({ q: sp.q, list: listId, page: Number(sp.page) || 1 }),
     listLists(),
     totalLeads(),
+    env.supabaseServiceKey ? listClaySubroutines() : Promise.resolve([]),
   ]);
   const current = lists.find((l) => l.id === listId);
   const href = (p: Partial<SP>) => {
@@ -116,6 +118,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 currentList={listId}
                 apollo={apolloConfigured}
                 hubspot={hubspotConfigured}
+                clay={clay.map(({ id, name }) => ({ id, name }))}
               />
               <div className="mt-4 flex items-center justify-between font-mono text-[12px] text-muted">
                 <span>

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { addToList, removeFromList } from "@/lib/services/lead-actions";
 import { checkHubspot, enrichWithApollo } from "@/lib/services/enrich-actions";
+import { runClaySubroutine } from "@/lib/services/clay-actions";
 import type { LeadRow } from "@/lib/services/leads";
 
 export function LeadsTable({
@@ -15,12 +16,14 @@ export function LeadsTable({
   currentList,
   apollo = false,
   hubspot = false,
+  clay = [],
 }: {
   rows: LeadRow[];
   lists: { id: string; name: string }[];
   currentList?: string;
   apollo?: boolean;
   hubspot?: boolean;
+  clay?: { id: string; name: string }[];
 }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pending, startTransition] = useTransition();
@@ -80,13 +83,32 @@ export function LeadsTable({
                 Check HubSpot
               </Button>
             )}
+            {clay.length > 0 && (
+              <Select
+                aria-label="Send to Clay"
+                className="h-8 w-[170px] text-[13px]"
+                value=""
+                disabled={pending}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (id) runOn((ids) => runClaySubroutine({ subroutineId: id, leadIds: ids }));
+                }}
+              >
+                <option value="">Send to Clay…</option>
+                {clay.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )}
             {pending && <span className="font-mono text-[12px] text-muted">Working…</span>}
             <button className="link ml-auto text-muted" onClick={() => setSelected(new Set())}>
               Clear
             </button>
           </>
         ) : (
-          <span className="text-muted">{notice ?? "Select leads to add them to a list, enrich them or check them against HubSpot."}</span>
+          <span className="text-muted">{notice ?? "Select leads to add them to a list, enrich them (Apollo, Clay) or check them against HubSpot."}</span>
         )}
       </div>
       {notice && selected.size > 0 && <p className="py-2 text-[13px]">{notice}</p>}

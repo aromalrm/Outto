@@ -20,6 +20,8 @@ import { enrollList, launchCampaign, pauseCampaign } from "@/lib/services/enroll
 import { discardDraft, regenerateDraft } from "@/lib/services/draft-actions";
 import { setBooked, setHandled, setSentiment, writeReply } from "@/lib/services/inbox-actions";
 import { checkHubspot, enrichWithApollo } from "@/lib/services/enrich-actions";
+import { listClaySubroutines } from "@/lib/services/clay";
+import { runClaySubroutine } from "@/lib/services/clay-actions";
 
 /**
  * Everything an agent can do, defined once: the REST API (/api/v1) and the MCP server (/api/mcp)
@@ -54,8 +56,8 @@ function op<S extends z.ZodObject>(o: Omit<Op, "input" | "run"> & { input: S; ru
 }
 
 /** Unwraps `{ ok: false, error }` results from server actions. */
-function check<T extends { ok?: boolean; error?: string }>(r: T): T {
-  if (r && r.ok === false) throw new OpError(422, r.error ?? "That didn't work.");
+function check<T extends { ok?: boolean; error?: string; message?: string }>(r: T): T {
+  if (r && r.ok === false) throw new OpError(422, r.error ?? r.message ?? "That didn't work.");
   return r;
 }
 const form = (entries: Record<string, string | string[] | undefined>) => {
@@ -251,6 +253,28 @@ export const OPS: Op[] = [
     input: z.object({ lead_ids: z.array(id).min(1).max(100) }),
     readOnly: false,
     run: async (i) => check(await checkHubspot(i.lead_ids)),
+  }),
+
+  op({
+    name: "list_clay_subroutines",
+    title: "List Clay subroutines",
+    description: "Clay tables set up in Outto to enrich leads (by an admin, in Settings).",
+    method: "GET",
+    path: "/clay/subroutines",
+    input: z.object({}),
+    readOnly: true,
+    run: () => listClaySubroutines(),
+  }),
+  op({
+    name: "run_clay_subroutine",
+    title: "Enrich leads with a Clay subroutine",
+    description:
+      "Sends up to 500 leads to a Clay subroutine. Clay posts results back as it finishes (seconds to minutes); they fill blank fields and the rest land in the lead's properties. Check with get_lead.",
+    method: "POST",
+    path: "/clay/subroutines/{subroutine_id}/run",
+    input: z.object({ subroutine_id: id, lead_ids: z.array(id).min(1).max(500) }),
+    readOnly: false,
+    run: async (i) => check(await runClaySubroutine({ subroutineId: i.subroutine_id, leadIds: i.lead_ids })),
   }),
 
   // ---------------------------------------------------------------- campaigns
