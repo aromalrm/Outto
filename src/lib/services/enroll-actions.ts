@@ -7,8 +7,10 @@ import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { getCampaign, listSendersForPicker } from "@/lib/services/campaigns";
 import { buildSeats, channelsNeeded } from "@/lib/campaigns/engine";
 import { validateSequence } from "@/lib/campaigns/steps";
+import { hubspotConfigured } from "@/lib/env";
+import { runHubspotCheck } from "@/lib/crm/hubspot-check";
 
-export type EnrollResult = { enrolled: number; suppressed: number; already: number; elsewhere: number; unreachable: number };
+export type EnrollResult = { enrolled: number; suppressed: number; already: number; elsewhere: number; unreachable: number; hubspot?: number };
 export type EnrollState = { result?: EnrollResult; error?: string } | undefined;
 
 export async function enrollList(_: EnrollState, form: FormData): Promise<EnrollState> {
@@ -20,6 +22,20 @@ export async function enrollList(_: EnrollState, form: FormData): Promise<Enroll
   const { data: members } = await supabase.from("lead_list_members").select("lead_id").eq("list_id", listId.data).limit(5000);
   const ids = (members ?? []).map((m) => m.lead_id as string);
   if (!ids.length) return { error: "That list is empty." };
+
+  // with HubSpot sync on, customers and people in open deals are suppressed before they're enrolled
+  let hubspot: number | undefined;
+  if (hubspotConfigured) {
+    const { data: hs } = await supabase.from("integrations").select("enabled").eq("kind", "hubspot").maybeSingle();
+    if (hs?.enabled) {
+      try {
+        hubspot = (await runHubspotCheck(supabase, ids, user.id)).suppressedLeadIds.length;
+      } catch (e) {
+        return { error: `HubSpot check failed, so nobody was added: ${e instanceof Error ? e.message : "unknown error"}. Try again in a minute.` };
+      }
+    }
+  }
+
   const { data, error } = await supabase.rpc("enroll_leads", { p_campaign: campaignId, p_lead_ids: ids });
   if (error) return { error: error.message };
   await createAdminClient()
@@ -27,7 +43,7 @@ export async function enrollList(_: EnrollState, form: FormData): Promise<Enroll
     .insert({ type: "campaign.enrolled", campaign_id: campaignId, user_id: user.id, payload: { list_id: listId.data, ...(data as object) } });
   revalidatePath(`/campaigns/${campaignId}`, "layout");
   revalidatePath("/campaigns");
-  return { result: data as EnrollResult };
+  return { result: { ...(data as EnrollResult), hubspot } };
 }
 
 export type ControlState = { error?: string; issues?: string[] } | undefined;

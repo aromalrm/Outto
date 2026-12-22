@@ -14,14 +14,20 @@ type Obj = { id: string; properties: Record<string, string | null> };
 // HUBSPOT_DEFINED association type ids
 const ASSOC = { noteToContact: 202, emailToContact: 198, dealToContact: 3 } as const;
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function call<T>(path: string, init: RequestInit = {}, retries = 2): Promise<T> {
   if (!env.hubspotToken) throw new HubspotError(0, "HUBSPOT_ACCESS_TOKEN is not set.");
   const res = await fetch(`https://api.hubapi.com${path}`, {
     ...init,
     headers: { authorization: `Bearer ${env.hubspotToken}`, "content-type": "application/json", ...init.headers },
     cache: "no-store",
-    signal: init.signal ?? AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(20_000),
   });
+  // search is limited to a few requests a second: wait and try again
+  if (res.status === 429 && retries > 0) {
+    const wait = Math.min(10, Number(res.headers.get("retry-after")) || 1.5);
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    return call<T>(path, init, retries - 1);
+  }
   if (!res.ok) throw new HubspotError(res.status, `HubSpot ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

@@ -43,6 +43,7 @@ export function EnrollForm({ campaignId, lists, draft }: { campaignId: string; l
             .map(([n, t]) => `, skipped ${n} ${t}`)
             .join("")}
           .
+          {!!r.hubspot && ` HubSpot flagged ${r.hubspot} as ${r.hubspot === 1 ? "a customer or in an open deal" : "customers or in open deals"}; they count as suppressed.`}
         </p>
       )}
     </form>

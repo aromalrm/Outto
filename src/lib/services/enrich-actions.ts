@@ -6,8 +6,8 @@ import { requireUser } from "@/lib/session";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { apolloConfigured, hubspotConfigured } from "@/lib/env";
 import { apolloBulkMatch } from "@/lib/apollo";
-import { hubspotCompaniesByDomain, hubspotContactsByEmail } from "@/lib/hubspot";
-import { apolloToPatch, hubspotSuppressionReason } from "@/lib/leads/enrich";
+import { runHubspotCheck } from "@/lib/crm/hubspot-check";
+import { apolloToPatch } from "@/lib/leads/enrich";
 
 const Ids = z.array(z.uuid()).min(1).max(100);
 
@@ -125,55 +125,12 @@ export async function checkHubspot(leadIds: string[]): Promise<EnrichOutcome> {
   const user = await requireUser();
   if (!hubspotConfigured) return { ok: false, message: "Add HUBSPOT_ACCESS_TOKEN to enable HubSpot checks." };
   const ids = Ids.parse(leadIds);
-  const supabase = await createClient();
-  const { data } = await supabase.from("leads").select("id, email, company:companies(id, domain)").in("id", ids);
-  const leads = (data ?? []) as unknown as { id: string; email: string | null; company: { id: string; domain: string | null } | null }[];
-
-  const emails = [...new Set(leads.map((l) => l.email?.toLowerCase()).filter((e): e is string => !!e))];
-  const domains = [...new Set(leads.map((l) => l.company?.domain).filter((d): d is string => !!d))];
-
-  let linked = 0;
-  const toSuppress: { lead_id?: string; domain?: string; reason: "existing_customer" | "open_deal"; note: string }[] = [];
   try {
-    if (emails.length) {
-      const contacts = await hubspotContactsByEmail(emails);
-      const byEmail = new Map(contacts.map((c) => [String(c.properties.email ?? "").toLowerCase(), c]));
-      for (const l of leads) {
-        const c = l.email ? byEmail.get(l.email.toLowerCase()) : undefined;
-        if (!c) continue;
-        await supabase.from("leads").update({ hubspot_id: c.id }).eq("id", l.id);
-        linked++;
-        const reason = hubspotSuppressionReason(c.properties.lifecyclestage);
-        if (reason) toSuppress.push({ lead_id: l.id, reason, note: `HubSpot contact ${c.id} (${c.properties.lifecyclestage})` });
-      }
-    }
-    if (domains.length) {
-      const companies = await hubspotCompaniesByDomain(domains);
-      for (const co of companies) {
-        const domain = String(co.properties.domain ?? "").toLowerCase();
-        if (!domain) continue;
-        await supabase.from("companies").update({ hubspot_id: co.id }).eq("domain", domain);
-        if (hubspotSuppressionReason(co.properties.lifecyclestage) === "existing_customer") {
-          toSuppress.push({ domain, reason: "existing_customer", note: `HubSpot company ${co.properties.name ?? co.id} is a customer` });
-        }
-      }
-    }
+    const r = await runHubspotCheck(await createClient(), ids, user.id);
+    revalidatePath("/leads");
+    revalidatePath("/leads/suppressions");
+    return { ok: true, message: `Found ${r.linked} in HubSpot, added ${r.added} suppression${r.added === 1 ? "" : "s"}.` };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "HubSpot check failed." };
   }
-
-  // skip ones already suppressed for the same reason
-  let added = 0;
-  for (const s of toSuppress) {
-    let q = supabase.from("suppressions").select("id", { count: "exact", head: true }).eq("reason", s.reason);
-    q = s.lead_id ? q.eq("lead_id", s.lead_id) : q.eq("domain", s.domain!);
-    const { count } = await q;
-    if (count) continue;
-    const { error } = await supabase.from("suppressions").insert({ ...s, source: "hubspot", created_by: user.id });
-    if (!error) added++;
-  }
-
-  revalidatePath("/leads");
-  revalidatePath("/leads/suppressions");
-  return { ok: true, message: `Found ${linked} in HubSpot, added ${added} suppression${added === 1 ? "" : "s"}.` };
 }

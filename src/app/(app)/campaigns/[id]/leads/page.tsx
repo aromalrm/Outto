@@ -8,6 +8,9 @@ import { EnrollForm } from "./enroll-form";
 import { EnrollmentTable } from "./enrollment-table";
 import { cn } from "@/lib/cn";
 
+// enrolling a list runs the HubSpot check first, which can take a while for big lists
+export const maxDuration = 300;
+
 export const metadata = { title: "Campaign leads · Outto" };
 
 const FILTERS = [
