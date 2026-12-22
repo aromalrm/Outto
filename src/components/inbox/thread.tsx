@@ -80,7 +80,7 @@ export function ThreadPane({ thread, now }: { thread: ThreadView; now: number })
 
   const rewrite = () =>
     run(async () => {
-      const r = await writeReply({ conversationId: thread.id, instruction: instruction.trim() || undefined });
+      const r = await writeReply({ conversationId: thread.id, instruction: instruction.trim() || undefined, current: body });
       if (r.ok) {
         setBody(r.body);
         setInstruction("");

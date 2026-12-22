@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
+import { navCounts } from "@/lib/services/nav-actions";
 
 const NAV = [
   { href: "/home", label: "Home" },
@@ -38,6 +40,30 @@ export function NavLinks({ path, counts }: { path: string; counts?: Record<strin
   );
 }
 
-export function ActiveNav({ counts }: { counts?: Record<string, number> }) {
-  return <NavLinks path={usePathname()} counts={counts} />;
+/** The layout doesn't re-render on navigation, so counts refresh on page change, focus and every minute. */
+export function ActiveNav({ counts: initial }: { counts?: Record<string, number> }) {
+  const path = usePathname();
+  const [counts, setCounts] = useState(initial);
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      navCounts()
+        .then((c) => {
+          if (live) setCounts(c);
+        })
+        .catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 60_000);
+    const onFocus = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      live = false;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [path]);
+  return <NavLinks path={path} counts={counts} />;
 }

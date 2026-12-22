@@ -118,7 +118,7 @@ export async function writeReply(ctx: ReplyContext) {
  * Writes (or rewrites) the conversation's reply draft and stores it for review.
  * A newer draft replaces one still waiting; an approved or sending draft is left alone.
  */
-export async function draftReply(db: Db, conversationId: string, opts: { instruction?: string; messageId?: string; ctx?: ReplyContext } = {}) {
+export async function draftReply(db: Db, conversationId: string, opts: { instruction?: string; current?: string; messageId?: string; ctx?: ReplyContext } = {}) {
   const ctx = opts.ctx ?? (await loadReplyContext(db, conversationId)).ctx;
   const { data: live } = await db
     .from("drafts")
@@ -130,7 +130,9 @@ export async function draftReply(db: Db, conversationId: string, opts: { instruc
   if (live && (live.status === "approved" || live.status === "sending")) {
     return { ok: false as const, error: "A reply is already on its way." };
   }
-  if (opts.instruction && live?.body) ctx.feedback = { previous: live.body, instruction: opts.instruction };
+  // rewrite what's in the composer now, edits included, not the stored copy
+  const previous = opts.current?.trim() || live?.body;
+  if (opts.instruction && previous) ctx.feedback = { previous, instruction: opts.instruction };
 
   const out = await writeReply(ctx);
   const subject = ctx.channel === "email" && ctx.subject ? `Re: ${ctx.subject}` : null;
@@ -151,7 +153,7 @@ export async function draftReply(db: Db, conversationId: string, opts: { instruc
     .insert({ kind: "reply", conversation_id: conversationId, body: out.body, subject, model: out.model, status: "awaiting_review", ai_context_snapshot: snapshot })
     .select("id")
     .single();
-  if (error) return { ok: false as const, error: error.code === "23505" ? "A reply is already on its way." : error.message };
+  if (error) return { ok: false as const, error: error.code === "23505" ? "Claude is already writing this reply. It will appear in a moment." : error.message };
   return { ok: true as const, id: data.id, body: out.body, subject, rationale: out.rationale };
 }
 

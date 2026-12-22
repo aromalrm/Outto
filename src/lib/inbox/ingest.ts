@@ -9,10 +9,14 @@ export type IngestResult =
   | { status: "recorded" | "duplicate"; inbound: boolean; messageId: string; conversationId: string }
   | { status: "ignored"; reason: string };
 
-type SenderRow = { id: string; channel: "linkedin" | "email"; handle: string | null; unipile_account_id: string | null };
+type SenderRow = { id: string; channel: "linkedin" | "email"; handle: string | null; unipile_account_id: string | null; provider_user_id: string | null };
 
 async function senderByAccount(db: Db, accountId: string): Promise<SenderRow | null> {
-  const { data } = await db.from("sender_accounts").select("id, channel, handle, unipile_account_id").eq("unipile_account_id", accountId).maybeSingle();
+  const { data } = await db
+    .from("sender_accounts")
+    .select("id, channel, handle, unipile_account_id, provider_user_id")
+    .eq("unipile_account_id", accountId)
+    .maybeSingle();
   return (data as SenderRow | null) ?? null;
 }
 
@@ -82,25 +86,55 @@ export function recordSent(
 
 // ---------------------------------------------------------------- LinkedIn
 
+const IGNORE_FOR_MS = 24 * 3600_000;
+
+/** Group chats and chats with people who aren't leads, remembered for a day to save Unipile lookups. */
+async function recentlyIgnored(db: Db, senderId: string, chatId: string) {
+  const { data } = await db.from("inbox_ignored_chats").select("reason, checked_at").eq("sender_id", senderId).eq("chat_id", chatId).maybeSingle();
+  return data && Date.now() - new Date(data.checked_at).getTime() < IGNORE_FOR_MS ? data.reason : null;
+}
+async function ignore(db: Db, senderId: string, chatId: string, reason: string): Promise<IngestResult> {
+  await db.from("inbox_ignored_chats").upsert({ sender_id: senderId, chat_id: chatId, reason, checked_at: new Date().toISOString() });
+  return { status: "ignored", reason };
+}
+
 export async function ingestLinkedin(db: Db, e: LinkedinEvent): Promise<IngestResult> {
   const sender = await senderByAccount(db, e.accountId);
   if (!sender || sender.channel !== "linkedin") return { status: "ignored", reason: "unknown sender" };
-  if (e.otherProviderIds.length > 1) return { status: "ignored", reason: "group chat" };
+  const own = sender.provider_user_id;
+  const fromMe = e.fromMe ?? (own && e.senderProviderId ? e.senderProviderId === own : null);
+  let others = e.otherProviderIds.filter((id) => id !== own);
 
-  const candidates = e.fromMe ? e.otherProviderIds : [...new Set([e.senderProviderId, ...e.otherProviderIds].filter(Boolean) as string[])];
-  let lead = await leadByProviderIds(db, candidates);
-  if (!lead) {
-    const { data: conv } = await db.from("conversations").select("lead_id").eq("unipile_chat_id", e.chatId).maybeSingle();
-    if (conv?.lead_id) lead = { id: conv.lead_id, linkedin_provider_id: null };
+  // a chat we already hold is one-to-one with a lead
+  const { data: conv } = await db.from("conversations").select("lead_id").eq("unipile_chat_id", e.chatId).maybeSingle();
+  let lead: { id: string; linkedin_provider_id: string | null } | null = null;
+  if (others.length <= 1) {
+    const candidates = fromMe ? others : [...new Set([e.senderProviderId, ...others].filter((x): x is string => !!x && x !== own))];
+    lead = await leadByProviderIds(db, candidates);
   }
-  if (!lead) {
+  if (!lead && conv?.lead_id) lead = { id: conv.lead_id, linkedin_provider_id: null };
+
+  if (!lead || (others.length > 1 && !conv)) {
+    const cached = await recentlyIgnored(db, sender.id, e.chatId);
+    if (cached) return { status: "ignored", reason: cached };
+    // the payload can't settle it (e.g. it left out the account's own id): ask Unipile about the chat
     const chat = await getChat(e.chatId).catch(() => null);
-    if (chat?.type === 1) return { status: "ignored", reason: "group chat" };
-    if (chat?.attendee_provider_id) lead = await leadByProviderIds(db, [chat.attendee_provider_id]);
+    if (!chat) return { status: "ignored", reason: others.length > 1 ? "group chat" : "not a lead" };
+    if (chat.type === 1) return ignore(db, sender.id, e.chatId, "group chat");
+    const counterpart = chat.attendee_provider_id ?? null;
+    if (counterpart) {
+      if (!own) {
+        // one-to-one, so the other id in the payload is the account's own: remember it
+        const mine = [e.senderProviderId, ...e.otherProviderIds].find((id) => id && id !== counterpart);
+        if (mine) await db.from("sender_accounts").update({ provider_user_id: mine }).eq("id", sender.id);
+      }
+      others = [counterpart];
+      lead ??= await leadByProviderIds(db, [counterpart]);
+    }
   }
-  if (!lead) return { status: "ignored", reason: "not a lead" };
+  if (!lead) return ignore(db, sender.id, e.chatId, "not a lead");
 
-  const inbound = e.fromMe === null ? !!e.senderProviderId && e.senderProviderId === lead.linkedin_provider_id : !e.fromMe;
+  const inbound = fromMe === null ? !!e.senderProviderId && e.senderProviderId === lead.linkedin_provider_id : !fromMe;
   return record(db, {
     senderId: sender.id,
     leadId: lead.id,
@@ -167,8 +201,10 @@ const FIRST_SYNC_MS = 3 * 86_400_000;
 const OVERLAP_MS = 10 * 60_000;
 
 /** Pulls recent LinkedIn chats and emails for senders not synced in the last five minutes. */
-export async function syncInboxes(db: Db, opts: { now?: Date; maxSenders?: number } = {}): Promise<SyncReport> {
+export async function syncInboxes(db: Db, opts: { now?: Date; maxSenders?: number; budgetMs?: number } = {}): Promise<SyncReport> {
   const now = opts.now ?? new Date();
+  // stop starting senders well before the function's time limit, so each finished one saves its sync time
+  const stopAt = Date.now() + (opts.budgetMs ?? 150_000);
   const report: SyncReport = { senders: 0, recorded: 0, inbound: [], errors: [] };
   const due = new Date(now.getTime() - SYNC_EVERY_MS).toISOString();
   const { data: senders } = await db
@@ -181,6 +217,7 @@ export async function syncInboxes(db: Db, opts: { now?: Date; maxSenders?: numbe
     .limit(opts.maxSenders ?? 10);
 
   for (const s of senders ?? []) {
+    if (Date.now() > stopAt) break;
     const since = new Date(s.inbox_synced_at ? new Date(s.inbox_synced_at).getTime() - OVERLAP_MS : now.getTime() - FIRST_SYNC_MS).toISOString();
     report.senders++;
     try {

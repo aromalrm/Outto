@@ -20,7 +20,14 @@ const REASON: Record<string, string> = {
   stopped_by_user: "Stopped by a teammate",
   campaign_archived: "Campaign archived",
   replied: "Replied",
+  manual_message: "Messaged outside Outto",
+  booked: "Booked a meeting",
   suppressed: "Suppressed",
+  draft_discarded: "Draft discarded",
+  finished: "Finished",
+  lead_deleted: "Lead deleted",
+  no_sender: "No sender available",
+  send_interrupted: "Send interrupted",
 };
 
 export function EnrollmentTable({ campaignId, rows }: { campaignId: string; rows: Row[] }) {

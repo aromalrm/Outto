@@ -138,7 +138,7 @@ export async function loadThread(id: string): Promise<ThreadView | null> {
       )
       .eq("id", id)
       .maybeSingle(),
-    supabase.from("messages").select("id, direction, body, sent_at, subject, sentiment, ai_status, ai_error").eq("conversation_id", id).order("sent_at").limit(200),
+    supabase.from("messages").select("id, direction, body, sent_at, subject, sentiment, ai_status, ai_error").eq("conversation_id", id).order("sent_at", { ascending: false }).limit(200),
     supabase
       .from("drafts")
       .select("id, status, body, subject, error, ai_context_snapshot")
@@ -149,6 +149,8 @@ export async function loadThread(id: string): Promise<ThreadView | null> {
   ]);
   const row = c as unknown as ThreadRow | null;
   if (!row?.lead) return null;
+  // the newest 200, oldest first
+  msgs?.reverse();
   const { count: suppressed } = await supabase
     .from("suppressions")
     .select("id", { count: "exact", head: true })

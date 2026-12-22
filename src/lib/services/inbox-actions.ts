@@ -137,15 +137,15 @@ export async function sendReply(input: { conversationId: string; draftId?: strin
 }
 
 /** Claude writes a reply now, or rewrites the waiting one with an instruction. */
-export async function writeReply(input: { conversationId: string; instruction?: string }): Promise<Result<{ body: string; rationale: string }>> {
+export async function writeReply(input: { conversationId: string; instruction?: string; current?: string }): Promise<Result<{ body: string; rationale: string }>> {
   await requireUser();
-  const v = z.object({ conversationId: Id, instruction: z.string().trim().max(500).optional() }).safeParse(input);
+  const v = z.object({ conversationId: Id, instruction: z.string().trim().max(500).optional(), current: z.string().max(10_000).optional() }).safeParse(input);
   if (!v.success) return { ok: false, error: "Invalid request" };
   const missing = needAdmin();
   if (missing) return { ok: false, error: missing };
   if (!anthropicConfigured) return { ok: false, error: "Add ANTHROPIC_API_KEY to draft replies." };
   try {
-    const r = await draftReply(createAdminClient(), v.data.conversationId, { instruction: v.data.instruction || undefined });
+    const r = await draftReply(createAdminClient(), v.data.conversationId, { instruction: v.data.instruction || undefined, current: v.data.current });
     revalidatePath("/inbox");
     return r.ok ? { ok: true, body: r.body, rationale: r.rationale } : r;
   } catch (err) {

@@ -2,16 +2,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { Logo } from "@/components/ui/logo";
 import { ActiveNav, NavLinks } from "./sidebar-nav";
-import { createClient } from "@/lib/supabase/server";
+import { navCounts } from "@/lib/services/nav-actions";
 
-/** Waiting work: step drafts to approve and threads that need a reply. */
 async function NavWithCounts() {
-  const supabase = await createClient();
-  const [drafts, replies] = await Promise.all([
-    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("kind", "step").eq("status", "awaiting_review"),
-    supabase.from("conversations").select("id", { count: "exact", head: true }).eq("needs_reply", true),
-  ]);
-  return <ActiveNav counts={{ "/approvals": drafts.count ?? 0, "/inbox": replies.count ?? 0 }} />;
+  return <ActiveNav counts={await navCounts()} />;
 }
 
 export function Sidebar({ footer }: { footer: React.ReactNode }) {
