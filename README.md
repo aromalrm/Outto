@@ -22,5 +22,6 @@ The first person to sign in becomes the admin. Everyone after that needs an invi
 | Phase | Scope | State |
 |---|---|---|
 | P0 | App, design system, landing, sign-in, onboarding, schema and RLS, invites, Unipile sender connect and health | Built |
-| P1 | Leads: CSV, Sales Nav import, Apollo/Clay enrichment, suppressions | Next |
-| P2–P6 | Campaigns, AI and approvals, inbox, HubSpot and analytics, agent layer | Planned |
+| P1 | Leads: lists, CSV import, LinkedIn/Sales Nav search import, suppressions, Apollo enrichment, HubSpot duplicate check | Built (LinkedIn search, Apollo and HubSpot not yet run against live accounts) |
+| P2 | Campaigns: sequence builder, enrollment, scheduler, limits | Next |
+| P3–P6 | AI and approvals, inbox, HubSpot and analytics, agent layer | Planned |

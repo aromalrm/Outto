@@ -6,6 +6,7 @@ import { listLeads, listLists, totalLeads } from "@/lib/services/leads";
 import { createList, deleteList } from "@/lib/services/lead-actions";
 import { LeadsTable } from "@/components/leads/leads-table";
 import { cn } from "@/lib/cn";
+import { apolloConfigured, hubspotConfigured } from "@/lib/env";
 
 export const metadata = { title: "Leads · Outto" };
 
@@ -109,7 +110,13 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             </EmptyState>
           ) : (
             <>
-              <LeadsTable rows={leads.rows} lists={lists.map(({ id, name }) => ({ id, name }))} currentList={listId} />
+              <LeadsTable
+                rows={leads.rows}
+                lists={lists.map(({ id, name }) => ({ id, name }))}
+                currentList={listId}
+                apollo={apolloConfigured}
+                hubspot={hubspotConfigured}
+              />
               <div className="mt-4 flex items-center justify-between font-mono text-[12px] text-muted">
                 <span>
                   {(leads.page - 1) * 50 + 1}–{Math.min(leads.page * 50, leads.total)} of {leads.total}

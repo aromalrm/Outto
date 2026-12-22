@@ -5,8 +5,12 @@ export const env = {
   unipileDsn: process.env.UNIPILE_DSN ?? "", // e.g. https://api8.unipile.com:13851
   unipileApiKey: process.env.UNIPILE_API_KEY ?? "",
   unipileWebhookSecret: process.env.UNIPILE_WEBHOOK_SECRET ?? "",
+  apolloApiKey: process.env.APOLLO_API_KEY ?? "",
+  hubspotToken: process.env.HUBSPOT_ACCESS_TOKEN ?? "",
   appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
 };
 
 export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseKey);
 export const unipileConfigured = Boolean(env.unipileDsn && env.unipileApiKey);
+export const apolloConfigured = Boolean(env.apolloApiKey);
+export const hubspotConfigured = Boolean(env.hubspotToken);

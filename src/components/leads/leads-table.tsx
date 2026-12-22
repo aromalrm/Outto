@@ -1,23 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { addToList, removeFromList } from "@/lib/services/lead-actions";
+import { checkHubspot, enrichWithApollo } from "@/lib/services/enrich-actions";
 import type { LeadRow } from "@/lib/services/leads";
 
 export function LeadsTable({
   rows,
   lists,
   currentList,
+  apollo = false,
+  hubspot = false,
 }: {
   rows: LeadRow[];
   lists: { id: string; name: string }[];
   currentList?: string;
+  apollo?: boolean;
+  hubspot?: boolean;
 }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pending, startTransition] = useTransition();
+  const [notice, setNotice] = useState<string | null>(null);
+  const runOn = (fn: (ids: string[]) => Promise<{ message: string }>) =>
+    startTransition(async () => {
+      setNotice(null);
+      const r = await fn([...selected].slice(0, 100));
+      setNotice(r.message);
+    });
   const all = rows.length > 0 && selected.size === rows.length;
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -57,14 +70,26 @@ export function LeadsTable({
                 </Button>
               </form>
             )}
+            {apollo && (
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => runOn(enrichWithApollo)}>
+                Enrich with Apollo
+              </Button>
+            )}
+            {hubspot && (
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => runOn(checkHubspot)}>
+                Check HubSpot
+              </Button>
+            )}
+            {pending && <span className="font-mono text-[12px] text-muted">Working…</span>}
             <button className="link ml-auto text-muted" onClick={() => setSelected(new Set())}>
               Clear
             </button>
           </>
         ) : (
-          <span className="text-muted">Select leads to add them to a list.</span>
+          <span className="text-muted">{notice ?? "Select leads to add them to a list, enrich them or check them against HubSpot."}</span>
         )}
       </div>
+      {notice && selected.size > 0 && <p className="py-2 text-[13px]">{notice}</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[900px] text-[13px]">
           <thead>
