@@ -3,9 +3,9 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient as createJsClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
+import { currentActor } from "@/lib/agent/actor";
 
-export async function createClient() {
-  const cookieStore = await cookies();
+function cookieClient(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   return createServerClient(env.supabaseUrl, env.supabaseKey, {
     cookies: {
       getAll: () => cookieStore.getAll(),
@@ -18,6 +18,12 @@ export async function createClient() {
       },
     },
   });
+}
+
+export async function createClient() {
+  // API and MCP requests act as the key's owner, already checked to be an active member
+  if (currentActor()) return createAdminClient() as unknown as ReturnType<typeof cookieClient>;
+  return cookieClient(await cookies());
 }
 
 /** Service-role client for webhooks and admin actions. Bypasses RLS: server only. */

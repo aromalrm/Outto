@@ -9,18 +9,21 @@ import { env } from "@/lib/env";
 import { InboxWebhooks } from "./inbox-webhooks";
 import { HubspotPanel } from "./hubspot-panel";
 import { loadHubspotPanel } from "@/lib/services/hubspot";
+import { listApiKeys } from "@/lib/services/api-keys";
+import { ApiKeys } from "./api-keys";
 
 export const metadata = { title: "Settings · Outto" };
 
 export default async function SettingsPage() {
   const me = await requireUser();
   const supabase = await createClient();
-  const [{ data: users }, { data: invites }, hubspot] = await Promise.all([
+  const [{ data: users }, { data: invites }, hubspot, apiKeys] = await Promise.all([
     supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
     me.role === "admin"
       ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
       : Promise.resolve({ data: [] as { email: string; role: string; created_at: string }[] }),
     loadHubspotPanel(),
+    listApiKeys(me.id),
   ]);
 
   return (
@@ -83,6 +86,11 @@ export default async function SettingsPage() {
             </div>
           </div>
         </div>
+      </section>
+
+      <section className="mt-12 pb-10">
+        <h2 className="display text-[22px]">API keys</h2>
+        <ApiKeys keys={apiKeys} base={env.appUrl.replace(/\/$/, "")} />
       </section>
     </div>
   );

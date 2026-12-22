@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { currentActor } from "@/lib/agent/actor";
 
 export type Profile = {
   id: string;
@@ -16,6 +17,8 @@ export type Profile = {
 
 /** Current member profile, or redirect to sign-in. Cached per request. */
 export const requireUser = cache(async (): Promise<Profile> => {
+  const actor = currentActor();
+  if (actor) return actor.user;
   const supabase = await createClient();
   const {
     data: { user },
