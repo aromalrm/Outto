@@ -29,6 +29,9 @@ export class ClayError extends Error {}
  */
 export async function runClay(db: Db, subroutineId: string, leadIds: string[], userId: string) {
   const ids = [...new Set(leadIds)].slice(0, MAX_CLAY_LEADS);
+  const host = new URL(env.appUrl).hostname;
+  if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".local"))
+    throw new ClayError("Clay can't send results to a local address. Set NEXT_PUBLIC_APP_URL to Outto's public URL.");
   const [{ data: sub }, { data: target }] = await Promise.all([
     db.from("clay_subroutines").select("id, name").eq("id", subroutineId).maybeSingle(),
     db.rpc("clay_subroutine_target", { p_id: subroutineId }),

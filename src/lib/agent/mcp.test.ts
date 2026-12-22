@@ -51,3 +51,29 @@ describe("agent layer", () => {
     expect(Object.keys(doc.paths).length).toBeGreaterThan(20);
   });
 });
+
+describe("MCP over HTTP (stateless, JSON responses)", () => {
+  it("initializes and calls a tool in separate requests", async () => {
+    const { WebStandardStreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js");
+    const post = async (body: unknown) => {
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      const server = mcpServer(actor);
+      await server.connect(transport);
+      const res = await transport.handleRequest(
+        new Request("http://x/api/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
+          body: JSON.stringify(body),
+        }),
+      );
+      await server.close();
+      return { status: res.status, json: await res.json() };
+    };
+    const init = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    expect(init.status).toBe(200);
+    expect(init.json.result.serverInfo.name).toBe("outto");
+    const call = await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "whoami", arguments: {} } });
+    expect(call.status).toBe(200);
+    expect(call.json.result.content[0].text).toContain("a@b.co");
+  });
+});
