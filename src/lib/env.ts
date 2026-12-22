@@ -7,6 +7,7 @@ export const env = {
   unipileWebhookSecret: process.env.UNIPILE_WEBHOOK_SECRET ?? "",
   apolloApiKey: process.env.APOLLO_API_KEY ?? "",
   hubspotToken: process.env.HUBSPOT_ACCESS_TOKEN ?? "",
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? "",
   appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
 };
 
@@ -14,3 +15,4 @@ export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseKey);
 export const unipileConfigured = Boolean(env.unipileDsn && env.unipileApiKey);
 export const apolloConfigured = Boolean(env.apolloApiKey);
 export const hubspotConfigured = Boolean(env.hubspotToken);
+export const anthropicConfigured = Boolean(env.anthropicApiKey);

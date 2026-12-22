@@ -116,6 +116,18 @@ export function getLinkedinProfile(accountId: string, identifier: string) {
   return call<UnipileProfile>(`/users/${encodeURIComponent(identifier)}?${q}`);
 }
 
+/** Full profile with experience and about. Also a profile view on LinkedIn. */
+export function getLinkedinProfileFull(accountId: string, identifier: string) {
+  const q = new URLSearchParams({ account_id: accountId, linkedin_sections: "*" });
+  return call<UnipileProfile & Record<string, unknown>>(`/users/${encodeURIComponent(identifier)}?${q}`);
+}
+
+/** A member's recent posts; identifier must be the provider id. */
+export function listLinkedinPosts(accountId: string, providerId: string, limit = 5) {
+  const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
+  return call<{ items: Record<string, unknown>[] }>(`/users/${encodeURIComponent(providerId)}/posts?${q}`);
+}
+
 export function sendLinkedinInvite(accountId: string, providerId: string, message?: string | null) {
   return call<{ object?: string; invitation_id?: string }>("/users/invite", {
     method: "POST",
