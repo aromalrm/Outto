@@ -1,48 +1,29 @@
-// Pixel paper-plane logomark, drawn on a 12x12 grid.
-const PLANE = [
-  "..........##",
-  "........####",
-  "......###.##",
-  "....###..#.#",
-  "..###...#..#",
-  "####...#...#",
-  "..###.#....#",
-  "....##....#.",
-  ".....#...#..",
-  ".....#..#...",
-  ".....#.#....",
-  ".....##.....",
-];
+// Outto wordmark: a wide pill "o" followed by "utto" in bold.
 
-export function Logomark({ size = 24, className }: { size?: number; className?: string }) {
-  const cells: React.ReactNode[] = [];
-  PLANE.forEach((row, y) =>
-    [...row].forEach((c, x) => {
-      if (c === "#") cells.push(<rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />);
-    }),
-  );
+/** The pill "o" on its own, sized to the x-height of the text around it. */
+export function Logomark({ className, style }: { className?: string; style?: React.CSSProperties }) {
   return (
     <svg
-      viewBox="0 0 12 12"
-      width={size}
-      height={size}
-      shapeRendering="crispEdges"
-      fill="currentColor"
+      viewBox="0 0 2.1 1"
       aria-hidden
       className={className}
+      style={{ height: "0.53em", width: `${0.53 * 2.1}em`, marginRight: "0.07em", overflow: "visible", ...style }}
     >
-      {cells}
+      <rect x="0.135" y="0.135" width="1.83" height="0.73" rx="0.365" fill="none" stroke="currentColor" strokeWidth="0.27" />
     </svg>
   );
 }
 
 export function Logo({ size = 26, className }: { size?: number; className?: string }) {
   return (
-    <span className={`inline-flex items-center gap-2 ${className ?? ""}`}>
-      <Logomark size={size} />
-      <span className="display text-[26px] font-medium leading-none" style={{ fontSize: size * 1.05 }}>
-        outto
-      </span>
+    <span
+      role="img"
+      aria-label="Outto"
+      className={`inline-flex items-baseline leading-none ${className ?? ""}`}
+      style={{ fontFamily: "var(--font-display)", fontWeight: 700, letterSpacing: 0, fontSize: size * 1.05 }}
+    >
+      <Logomark />
+      <span aria-hidden>utto</span>
     </span>
   );
 }

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Funnel_Display, Inter, IBM_Plex_Mono, Silkscreen } from "next/font/google";
 import "./globals.css";
 
-const funnel = Funnel_Display({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-funnel" });
+const funnel = Funnel_Display({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-funnel" });
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const plexMono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-plex-mono" });
 const silkscreen = Silkscreen({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-silkscreen" });
