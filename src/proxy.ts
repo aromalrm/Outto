@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 
-const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks"];
+const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks", "/api/cron"];
 
 function isPublic(pathname: string) {
   return PUBLIC.some((p) => (p === "/" ? pathname === "/" : pathname === p || pathname.startsWith(p + "/")));

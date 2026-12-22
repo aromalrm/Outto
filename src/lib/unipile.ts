@@ -13,7 +13,13 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!unipileConfigured) throw new UnipileError(0, "Unipile is not configured (UNIPILE_DSN, UNIPILE_API_KEY).");
   const res = await fetch(`${env.unipileDsn.replace(/\/$/, "")}/api/v1${path}`, {
     ...init,
-    headers: { "X-API-KEY": env.unipileApiKey, accept: "application/json", "content-type": "application/json", ...init.headers },
+    headers: {
+      "X-API-KEY": env.unipileApiKey,
+      accept: "application/json",
+      // multipart bodies set their own boundary
+      ...(init.body instanceof FormData ? {} : { "content-type": "application/json" }),
+      ...init.headers,
+    },
     cache: "no-store",
   });
   if (!res.ok) {
@@ -90,4 +96,64 @@ export function searchLinkedinPeople<T>(opts: {
     method: "POST",
     body: JSON.stringify({ api: opts.api, category: "people", url: opts.url }),
   });
+}
+
+// ---------------------------------------------------------------- actions used by the scheduler
+
+export type UnipileProfile = {
+  provider_id?: string;
+  public_identifier?: string;
+  first_name?: string;
+  last_name?: string;
+  headline?: string;
+  location?: string;
+  network_distance?: "FIRST_DEGREE" | "SECOND_DEGREE" | "THIRD_DEGREE" | "OUT_OF_NETWORK" | string;
+};
+
+/** Profile lookup by public id or provider id. LinkedIn records it as a profile view. */
+export function getLinkedinProfile(accountId: string, identifier: string) {
+  const q = new URLSearchParams({ account_id: accountId });
+  return call<UnipileProfile>(`/users/${encodeURIComponent(identifier)}?${q}`);
+}
+
+export function sendLinkedinInvite(accountId: string, providerId: string, message?: string | null) {
+  return call<{ object?: string; invitation_id?: string }>("/users/invite", {
+    method: "POST",
+    body: JSON.stringify({ account_id: accountId, provider_id: providerId, ...(message ? { message } : {}) }),
+  });
+}
+
+/** Starts (or continues) a 1:1 LinkedIn chat with a message. */
+export function sendLinkedinMessage(accountId: string, providerId: string, text: string) {
+  const form = new FormData();
+  form.set("account_id", accountId);
+  form.append("attendees_ids", providerId);
+  form.set("text", text);
+  return call<{ object?: string; chat_id?: string; message_id?: string }>("/chats", { method: "POST", body: form });
+}
+
+export function sendEmail(opts: {
+  accountId: string;
+  to: { email: string; name?: string | null };
+  subject: string;
+  html: string;
+  replyTo?: string | null;
+  trackingKey: string;
+}) {
+  const form = new FormData();
+  form.set("account_id", opts.accountId);
+  form.set("subject", opts.subject);
+  form.set("body", opts.html);
+  form.set("to", JSON.stringify([{ identifier: opts.to.email, display_name: opts.to.name ?? opts.to.email }]));
+  if (opts.replyTo) form.set("reply_to", opts.replyTo);
+  form.set("tracking_options", JSON.stringify({ label: opts.trackingKey }));
+  return call<{ object?: string; tracking_id?: string; provider_id?: string }>("/emails", { method: "POST", body: form });
+}
+
+export type UnipileRelation = { member_id?: string; public_identifier?: string; public_profile_url?: string; created_at?: number | string };
+
+/** Most recent first-degree connections. */
+export function listLinkedinRelations(accountId: string, limit = 100) {
+  const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
+  return call<{ items: UnipileRelation[]; cursor?: string | null }>(`/users/relations?${q}`);
 }
