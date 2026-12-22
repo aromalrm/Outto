@@ -17,7 +17,7 @@ Next.js 16 (App Router, Cache Components) · Supabase (Postgres, Auth, RLS) · U
 5. `pnpm dev`
 
 ## Scheduler
-`vercel.json` runs `POST /api/cron/tick` and `POST /api/cron/drafts` every minute (needs a Pro plan; Hobby allows every 15 minutes).
+`vercel.json` runs `POST /api/cron/tick` and `POST /api/cron/drafts` every minute, and `POST /api/cron/inbox` every 5 minutes (every-minute schedules need a Pro plan; Hobby allows every 15 minutes).
 Set `CRON_SECRET` in the Vercel project; Vercel sends it as a bearer token. Each tick:
 
 1. fails sends that were interrupted mid-flight (never retried, to avoid double sends)
@@ -39,6 +39,18 @@ Before writing, the job reads the lead's LinkedIn profile and recent posts if th
 
 Follow-up emails that reply in a thread keep the thread's subject ("Re: …"); Claude writes only the body. A fixed Subject on an AI email step is used as is; leave it empty to let Claude write one.
 
+## Inbox
+Replies reach Outto two ways: Unipile webhooks (instant) and a sync every 5 minutes that pulls each sender's recent LinkedIn chats and emails, in case a webhook is missed. To turn on the webhooks, set `UNIPILE_WEBHOOK_SECRET` and `NEXT_PUBLIC_APP_URL` (the public https address), then click **Settings → Inbox webhooks → Connect** as an admin. Only conversations with leads in Outto are kept; group chats and other mail are ignored.
+
+When a lead replies on any channel:
+1. Their live sequence stops.
+2. A mid-tier Claude model (`claude-sonnet-5-6`) labels the reply: interested, neutral, not interested, out of office or opt-out, with a one-line reason. You can change the label in the thread.
+3. Opt-out adds a suppression and closes the thread. Out of office closes the thread with no draft.
+4. The first interested reply in a thread posts to Slack if `SLACK_WEBHOOK_URL` is set (an incoming webhook), with a link to the thread.
+5. The top Claude model (`claude-opus-5-6`) drafts a reply for review. Opus 5.6 requires 30-day data retention on the Anthropic organization; with zero data retention, change `REPLY_MODEL` in `src/lib/ai/claude.ts` to `claude-opus-5-5`.
+
+Replies are approved in the inbox and sent right away through the thread's sender: LinkedIn in the same chat, email in the same thread with "Re:". Answering a lead directly in LinkedIn or Gmail marks the thread as answered and drops the waiting draft.
+
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
 
 ## Status
@@ -48,5 +60,5 @@ The first person to sign in becomes the admin. Everyone after that needs an invi
 | P1 | Leads: lists, CSV import, LinkedIn/Sales Nav search import, suppressions, Apollo enrichment, HubSpot duplicate check | Built (LinkedIn search, Apollo and HubSpot not yet run against live accounts) |
 | P2 | Campaigns: brief, sequence builder with preview, enrollment, launch/pause, scheduler with limits and warm-up, basic approvals | Built (scheduler not yet run against live Unipile accounts) |
 | P3 | AI drafts from profile, posts, company and brief; approval queue with shortcuts; 24h draft-ahead; AI previews in the builder | Built (Claude and Unipile profile/posts not yet run with live keys) |
-| P4 | Inbox, sentiment, reply drafts, Slack alerts | Next |
+| P4 | Inbox: Unipile webhooks and sync, stop-on-reply, sentiment, opt-out suppression, reply drafts, Slack alerts | Built (not yet run against live Unipile, Claude or Slack) |
 | P5–P6 | HubSpot and analytics, agent layer | Planned |
