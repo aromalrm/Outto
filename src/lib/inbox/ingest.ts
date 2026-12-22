@@ -61,8 +61,9 @@ async function record(
     p_from_outto: a.fromOutto ?? false,
   });
   if (error) throw new Error(`record_message: ${error.message}`);
-  const row = (data as { conversation_id: string; message_id: string; inserted: boolean }[])[0];
-  return { status: row.inserted ? "recorded" : "duplicate", inbound: a.inbound, messageId: row.message_id, conversationId: row.conversation_id };
+  const row = (data as { conversation_id: string; message_id: string; inserted: boolean; is_reply: boolean }[])[0];
+  // `inbound` means a new reply that needs labeling and a draft; older history and late arrivals are stored only
+  return { status: row.inserted ? "recorded" : "duplicate", inbound: a.inbound && row.is_reply, messageId: row.message_id, conversationId: row.conversation_id };
 }
 
 /** Records a message Outto itself just sent (called by the scheduler and the inbox). */

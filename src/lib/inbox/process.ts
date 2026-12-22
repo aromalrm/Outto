@@ -125,7 +125,7 @@ export async function draftReply(db: Db, conversationId: string, opts: { instruc
     .select("id, status, body")
     .eq("conversation_id", conversationId)
     .eq("kind", "reply")
-    .in("status", ["pending_generation", "awaiting_review", "approved", "sending"])
+    .in("status", ["pending_generation", "awaiting_review", "failed", "approved", "sending"])
     .maybeSingle();
   if (live && (live.status === "approved" || live.status === "sending")) {
     return { ok: false as const, error: "A reply is already on its way." };
@@ -141,7 +141,7 @@ export async function draftReply(db: Db, conversationId: string, opts: { instruc
       .from("drafts")
       .update({ body: out.body, subject, model: out.model, status: "awaiting_review", error: null, ai_context_snapshot: snapshot })
       .eq("id", live.id)
-      .in("status", ["pending_generation", "awaiting_review"])
+      .in("status", ["pending_generation", "awaiting_review", "failed"])
       .select("id")
       .maybeSingle();
     if (data) return { ok: true as const, id: data.id, body: out.body, subject, rationale: out.rationale };

@@ -9,8 +9,9 @@ import { SENTIMENTS } from "@/lib/ai/reply-context";
 import { DraftGenerationError } from "@/lib/ai/claude";
 import { draftReply } from "@/lib/inbox/process";
 import { recordSent } from "@/lib/inbox/ingest";
+import { MAYBE_SENT } from "@/lib/inbox/parse";
 import { replySubject, textToHtml } from "@/lib/scheduler/pure";
-import { sendChatMessage, sendEmail } from "@/lib/unipile";
+import { UnipileError, sendChatMessage, sendEmail } from "@/lib/unipile";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -22,7 +23,12 @@ function needAdmin(): string | null {
 }
 
 /** Approves the reply (edited or not) and sends it now through the conversation's sender. */
-export async function sendReply(input: { conversationId: string; draftId?: string | null; body: string }): Promise<Result> {
+/** A Unipile 4xx means the request was refused, so nothing went out. Timeouts, network errors and 5xx are unknown. */
+function definitelyNotSent(err: unknown) {
+  return err instanceof UnipileError && (err.status === 0 || (err.status >= 400 && err.status < 500));
+}
+
+export async function sendReply(input: { conversationId: string; draftId?: string | null; body: string }): Promise<Result<{ warning?: string }>> {
   const me = await requireUser();
   const v = z.object({ conversationId: Id, draftId: Id.nullish(), body: z.string().trim().min(1, "Write a reply first.").max(LINKEDIN_MAX) }).safeParse(input);
   if (!v.success) return { ok: false, error: v.error.issues[0]?.message ?? "Invalid reply" };
@@ -60,7 +66,7 @@ export async function sendReply(input: { conversationId: string; draftId?: strin
     id = data.id;
   } else {
     // a waiting AI draft gives way to the hand-written reply
-    await db.from("drafts").update({ status: "discarded", error: "Replaced by a hand-written reply" }).eq("conversation_id", conversationId).eq("kind", "reply").eq("status", "awaiting_review");
+    await db.from("drafts").update({ status: "discarded", error: "Replaced by a hand-written reply" }).eq("conversation_id", conversationId).eq("kind", "reply").in("status", ["awaiting_review", "failed"]);
     const { data, error } = await db
       .from("drafts")
       .insert({ kind: "reply", conversation_id: conversationId, body, status: "sending", reviewed_by: me.id, reviewed_at: now, ai_context_snapshot: { mode: "manual" } })
@@ -70,15 +76,16 @@ export async function sendReply(input: { conversationId: string; draftId?: strin
     id = data.id;
   }
 
+  // 1. send. Only a refusal from Unipile counts as "not sent"; anything else might have gone out.
+  let providerMessageId: string | null = null;
+  let subject: string | null = null;
   try {
-    let providerMessageId: string | null = null;
-    let subject: string | null = null;
     if (conv.channel === "linkedin") {
-      if (!conv.unipile_chat_id) throw new Error("No LinkedIn chat for this conversation.");
+      if (!conv.unipile_chat_id) throw new UnipileError(0, "No LinkedIn chat for this conversation.");
       const r = await sendChatMessage(conv.unipile_chat_id, body);
       providerMessageId = r.message_id ?? null;
     } else {
-      if (!lead.email) throw new Error("This lead has no email address.");
+      if (!lead.email) throw new UnipileError(0, "This lead has no email address.");
       const { data: lastIn } = await db
         .from("messages")
         .select("unipile_message_id, subject")
@@ -98,19 +105,35 @@ export async function sendReply(input: { conversationId: string; draftId?: strin
       });
       providerMessageId = r.provider_id ? `sent:${r.provider_id}` : null;
     }
-
-    await db.from("drafts").update({ status: "sent", subject }).eq("id", id);
-    await recordSent(db, { senderId: sender.id, leadId: lead.id, channel: conv.channel, chatKey: conv.unipile_chat_id!, subject: conv.subject, providerMessageId, body });
-    await db.from("conversations").update({ needs_reply: false, handled_at: new Date().toISOString(), handled_by: me.id }).eq("id", conversationId);
-    await db.from("events").insert({ type: "reply.sent", lead_id: lead.id, sender_id: sender.id, user_id: me.id, payload: { conversation_id: conversationId, draft_id: id } });
   } catch (err) {
-    const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
-    await db.from("drafts").update({ status: "awaiting_review", error: message }).eq("id", id);
+    const message = (err instanceof Error ? err.message : String(err)).slice(0, 400);
+    if (definitelyNotSent(err)) {
+      await db.from("drafts").update({ status: "awaiting_review", error: message }).eq("id", id);
+      revalidatePath("/inbox");
+      return { ok: false, error: `Not sent: ${message}` };
+    }
+    // unknown outcome: park it as failed so it can't go out again without a deliberate confirm
+    await db.from("drafts").update({ status: "failed", error: `${MAYBE_SENT}. Check ${conv.channel === "email" ? "the mailbox" : "LinkedIn"} before sending again. (${message})` }).eq("id", id);
     revalidatePath("/inbox");
-    return { ok: false, error: `Not sent: ${message}` };
+    return { ok: false, error: `${MAYBE_SENT}: the connection failed before Unipile confirmed it. Check ${conv.channel === "email" ? "the mailbox's Sent folder" : "the LinkedIn chat"} before sending again.` };
   }
+
+  // 2. it went out: mark it sent first, then do the bookkeeping. A failure here never puts the reply back in review.
+  await db.from("drafts").update({ status: "sent", subject, error: null }).eq("id", id);
+  const problems: string[] = [];
+  const step = async (label: string, fn: () => PromiseLike<unknown>) => {
+    try {
+      await fn();
+    } catch (err) {
+      problems.push(label);
+      console.error(`sendReply ${label} failed`, conversationId, err);
+    }
+  };
+  await step("thread", () => recordSent(db, { senderId: sender.id, leadId: lead.id, channel: conv.channel, chatKey: conv.unipile_chat_id!, subject: conv.subject, providerMessageId, body }));
+  await step("status", () => db.from("conversations").update({ needs_reply: false, handled_at: new Date().toISOString(), handled_by: me.id }).eq("id", conversationId).then((r) => { if (r.error) throw r.error; }));
+  await step("event", () => db.from("events").insert({ type: "reply.sent", lead_id: lead.id, sender_id: sender.id, user_id: me.id, payload: { conversation_id: conversationId, draft_id: id } }).then((r) => { if (r.error) throw r.error; }));
   revalidatePath("/inbox");
-  return { ok: true };
+  return { ok: true, ...(problems.length ? { warning: "Sent, but the thread may not show it until the next sync." } : {}) };
 }
 
 /** Claude writes a reply now, or rewrites the waiting one with an instruction. */

@@ -144,7 +144,7 @@ export async function loadThread(id: string): Promise<ThreadView | null> {
       .select("id, status, body, subject, error, ai_context_snapshot")
       .eq("conversation_id", id)
       .eq("kind", "reply")
-      .in("status", ["pending_generation", "awaiting_review", "approved", "sending"])
+      .in("status", ["pending_generation", "awaiting_review", "failed", "approved", "sending"])
       .maybeSingle(),
   ]);
   const row = c as unknown as ThreadRow | null;

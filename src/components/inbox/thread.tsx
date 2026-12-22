@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { SENTIMENT_LABEL, SENTIMENTS, type Sentiment } from "@/lib/ai/sentiment";
 import type { ThreadView } from "@/lib/services/inbox";
 import { discardReply, sendReply, setBooked, setHandled, setSentiment, writeReply } from "@/lib/services/inbox-actions";
+import { MAYBE_SENT } from "@/lib/inbox/parse";
 import { relativeTime } from "./bits";
 
 const LINKEDIN_MAX = 8000;
@@ -56,9 +57,25 @@ export function ThreadPane({ thread, now }: { thread: ThreadView; now: number })
       }
     });
 
+  // a reply whose send may have gone through needs a deliberate confirm before it goes out again
+  const maybeSent = draft?.status === "failed" && !!draft.error?.startsWith(MAYBE_SENT);
   const send = () => {
     if (!body.trim() || pending) return;
-    run(() => sendReply({ conversationId: thread.id, draftId: draft?.status === "awaiting_review" ? draft.id : null, body }), "Sent");
+    if (maybeSent && !window.confirm(`This reply may already have reached ${thread.lead.name}. Send it again anyway?`)) return;
+    const reviewable = draft && (draft.status === "awaiting_review" || draft.status === "failed");
+    start(async () => {
+      setError(null);
+      setNotice(null);
+      const r = await sendReply({ conversationId: thread.id, draftId: reviewable ? draft.id : null, body });
+      if (!r.ok) {
+        setError(r.error);
+      } else {
+        setBody("");
+        setRewriting(false);
+        setNotice(r.warning ?? "Sent");
+      }
+      router.refresh();
+    });
   };
 
   const rewrite = () =>
@@ -222,7 +239,7 @@ export function ThreadPane({ thread, now }: { thread: ThreadView; now: number })
                   </Button>
                 )
               )}
-              {draft?.status === "awaiting_review" && (
+              {(draft?.status === "awaiting_review" || draft?.status === "failed") && (
                 <Button
                   size="sm"
                   variant="ghost"

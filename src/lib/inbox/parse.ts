@@ -127,3 +127,6 @@ export function stripQuoted(text: string): string {
 
 /** Stable conversation key for email: one thread per sender mailbox and lead. */
 export const emailChatKey = (senderId: string, leadId: string) => `email:${senderId}:${leadId}`;
+
+/** Starts the error on a reply whose send may have gone through; the inbox asks before sending it again. */
+export const MAYBE_SENT = "This reply may have been sent";

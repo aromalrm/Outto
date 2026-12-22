@@ -49,6 +49,10 @@ When a lead replies on any channel:
 4. The first interested reply in a thread posts to Slack if `SLACK_WEBHOOK_URL` is set (an incoming webhook), with a link to the thread.
 5. The top Claude model (`claude-opus-5-6`) drafts a reply for review. Opus 5.6 requires 30-day data retention on the Anthropic organization; with zero data retention, change `REPLY_MODEL` in `src/lib/ai/claude.ts` to `claude-opus-5-5`.
 
+Only messages a lead sends after joining a campaign count as replies. Older chat and mail history that the first sync pulls in is stored, but it doesn't stop sequences or show in the inbox. A reply that arrives late, older than the last time the thread was answered or marked done, still stops the sequence but doesn't reopen the thread.
+
+If a send fails in a way where it might still have gone out (a timeout or lost connection, not a refusal from Unipile), the reply is marked "may have been sent" and Outto asks before sending it again. When the next sync finds the message in LinkedIn or the mailbox, the reply is marked sent.
+
 Replies are approved in the inbox and sent right away through the thread's sender: LinkedIn in the same chat, email in the same thread with "Re:". Answering a lead directly in LinkedIn or Gmail marks the thread as answered and drops the waiting draft.
 
 The first person to sign in becomes the admin. Everyone after that needs an invite (Settings → Team).
