@@ -70,6 +70,19 @@ Mark a thread booked in the inbox, or let Calendly or Cal.com do it. Set `BOOKIN
 ## Analytics
 **Analytics** shows team totals for 7, 30 or 90 days; per campaign, invite acceptance and reply, interested and meeting rates of the people contacted; per step, how many reached it and where they stopped; and per sender, today's usage against the daily cap.
 
+## API and MCP
+Create a key in **Settings → API keys** (shown once; revoke any time). A key acts as the person who made it, as long as they're an active member, and needs `SUPABASE_SECRET_KEY` on the server.
+
+- **REST:** `/api/v1`, with `Authorization: Bearer outto_sk_…`. Responses are `{ "data": … }`; errors are `{ "error": { "message", "issues"? } }` with 401, 404, 405 or 422. The OpenAPI document is at `/api/v1/openapi.json`.
+- **MCP:** `/api/mcp` (Streamable HTTP, stateless) with the same bearer key, e.g. `claude mcp add --transport http outto https://<app>/api/mcp --header "Authorization: Bearer outto_sk_…"`. OAuth isn't supported yet, so clients that only do OAuth (like claude.ai connectors) can't connect.
+- **What agents can do:** read leads, lists, suppressions, campaigns, senders, drafts, the inbox and analytics; add leads, add to lists, suppress, enrich with Apollo or Clay, check HubSpot; create and edit campaigns and their steps, enroll lists, launch and pause; rewrite or discard drafts; draft replies, label threads, mark them done or booked.
+- **What they can't:** approve or send any message (a person does that in Outto), or change settings, members, senders or keys.
+
+Both are built from one list of operations in `src/lib/agent/ops.ts`; add an operation there and it appears in REST, OpenAPI and MCP.
+
+## Clay
+An admin adds a **Clay subroutine** in **Settings**: a Clay table whose source is a webhook (paste its URL and, if set, its auth token; both are kept in Supabase Vault). From **Leads**, select people and pick **Send to Clay…** (or use the API/MCP). Outto posts each lead as a row with `outto_lead_id`, `callback_url` and its name, title, email, LinkedIn URL, location and company. End the table with an **HTTP API** column that POSTs the row as JSON to the `callback_url` column, including `outto_lead_id`. Returned columns fill blank email, title, location, LinkedIn URL and name fields; everything else is saved in the lead's properties (usable as `{{variables}}`), and values for fields already set are kept as `clay_<field>`. A callback URL only accepts leads from its run and expires after 30 days.
+
 ## Status
 | Phase | Scope | State |
 |---|---|---|
@@ -79,4 +92,4 @@ Mark a thread booked in the inbox, or let Calendly or Cal.com do it. Set `BOOKIN
 | P3 | AI drafts from profile, posts, company and brief; approval queue with shortcuts; 24h draft-ahead; AI previews in the builder | Built (Claude and Unipile profile/posts not yet run with live keys) |
 | P4 | Inbox: Unipile webhooks and sync, stop-on-reply, sentiment, opt-out suppression, reply drafts, Slack alerts | Built (not yet run against live Unipile, Claude or Slack) |
 | P5 | HubSpot check before enrollment (customers, open deals), activity sync, lead status and deals; Calendly / Cal.com bookings; analytics | Built (HubSpot, Calendly and Cal.com not yet run against live accounts) |
-| P6 | Agent layer | Planned |
+| P6 | API keys, REST API with OpenAPI, MCP server, Clay subroutines | Built (Clay not yet run against a live table; MCP tested in-process only) |

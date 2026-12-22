@@ -147,7 +147,7 @@ Next.js (Vercel) ── UI + server actions + route handlers
 | **P3 AI + approvals** | Claude drafting with context, approval queue, previews |
 | **P4 Inbox** | Unipile message sync, unified inbox, sentiment, reply drafts, Slack alerts, stop-on-reply |
 | **P5 HubSpot + analytics** | Activity logging, deal creation, dashboards (built) |
-| **P6 Agent layer** | REST API + MCP server on the service layer, Clay subroutines |
+| **P6 Agent layer** | REST API + MCP server on the service layer, Clay subroutines (built) |
 
 ## 7. Design system (boat.dev style, monochrome)
 
