@@ -3,16 +3,8 @@ import type { Brief } from "@/lib/campaigns/brief";
 import { BRIEF_FIELDS } from "@/lib/campaigns/brief";
 import { lines, tag } from "./context";
 
-export const SENTIMENTS = ["interested", "neutral", "not_interested", "ooo", "opt_out"] as const;
-export type Sentiment = (typeof SENTIMENTS)[number];
-
-export const SENTIMENT_LABEL: Record<Sentiment, string> = {
-  interested: "Interested",
-  neutral: "Neutral",
-  not_interested: "Not interested",
-  ooo: "Out of office",
-  opt_out: "Opt-out",
-};
+import type { Sentiment } from "./sentiment";
+export { SENTIMENTS, SENTIMENT_LABEL, type Sentiment } from "./sentiment";
 
 export type ThreadMessage = { direction: "inbound" | "outbound"; body: string; sent_at: string; subject?: string | null };
 

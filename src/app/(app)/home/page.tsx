@@ -16,7 +16,7 @@ export default async function HomePage() {
     supabase.from("sender_accounts").select("id", { count: "exact", head: true }).eq("status", "ok"),
     supabase.from("leads").select("id", { count: "exact", head: true }),
     supabase.from("campaigns").select("id", { count: "exact", head: true }).eq("status", "active"),
-    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("status", "awaiting_review"),
+    supabase.from("drafts").select("id", { count: "exact", head: true }).eq("kind", "step").eq("status", "awaiting_review"),
     supabase.from("conversations").select("id", { count: "exact", head: true }).eq("needs_reply", true),
     supabase.from("tasks").select("id", { count: "exact", head: true }).eq("status", "done").gte("done_at", since.toISOString()),
     supabase.from("tasks").select("id", { count: "exact", head: true }).eq("status", "failed").gte("created_at", new Date(since.getTime() - 6 * 86_400_000).toISOString()),

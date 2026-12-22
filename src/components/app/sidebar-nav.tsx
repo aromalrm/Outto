@@ -14,7 +14,7 @@ const NAV = [
   { href: "/settings", label: "Settings" },
 ];
 
-export function NavLinks({ path }: { path: string }) {
+export function NavLinks({ path, counts }: { path: string; counts?: Record<string, number> }) {
   return (
     <nav className="mt-8 flex flex-col gap-0.5 text-sm">
       {NAV.map((n) => {
@@ -28,7 +28,8 @@ export function NavLinks({ path }: { path: string }) {
               active ? "bg-fill font-medium" : "text-muted hover:bg-fill hover:text-ink",
             )}
           >
-            {n.label}
+            <span className="flex-1">{n.label}</span>
+            {!!counts?.[n.href] && <span className="font-mono text-[11px] text-ink">{counts[n.href]}</span>}
           </Link>
         );
       })}
@@ -36,6 +37,6 @@ export function NavLinks({ path }: { path: string }) {
   );
 }
 
-export function ActiveNav() {
-  return <NavLinks path={usePathname()} />;
+export function ActiveNav({ counts }: { counts?: Record<string, number> }) {
+  return <NavLinks path={usePathname()} counts={counts} />;
 }
