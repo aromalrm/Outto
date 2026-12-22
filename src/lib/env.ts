@@ -9,6 +9,7 @@ export const env = {
   hubspotToken: process.env.HUBSPOT_ACCESS_TOKEN ?? "",
   anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? "",
   slackWebhookUrl: process.env.SLACK_WEBHOOK_URL ?? "",
+  bookingWebhookSecret: process.env.BOOKING_WEBHOOK_SECRET ?? "",
   appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
 };
 

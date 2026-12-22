@@ -219,15 +219,31 @@ export async function setBooked(input: { conversationId: string; booked: boolean
   const me = await requireUser();
   if (!Id.safeParse(input.conversationId).success) return { ok: false, error: "Invalid conversation" };
   const supabase = await createClient();
-  const { data: conv } = await supabase
-    .from("conversations")
-    .update({ booked_at: input.booked ? new Date().toISOString() : null })
-    .eq("id", input.conversationId)
-    .select("id, lead_id, campaign_id, sender_id")
-    .single();
-  // events are written by the service role only
-  if (conv && input.booked && env.supabaseServiceKey) {
-    await createAdminClient().from("events").insert({ type: "meeting.booked", lead_id: conv.lead_id, campaign_id: conv.campaign_id, sender_id: conv.sender_id, user_id: me.id, payload: { conversation_id: conv.id, source: "manual" } });
+  const { data: conv } = await supabase.from("conversations").select("id, lead_id, campaign_id, sender_id").eq("id", input.conversationId).single();
+  if (!conv?.lead_id) return { ok: false, error: "Conversation not found." };
+  const now = new Date().toISOString();
+
+  if (input.booked) {
+    const { count } = await supabase.from("meetings").select("id", { count: "exact", head: true }).eq("lead_id", conv.lead_id).is("canceled_at", null);
+    if (!count) {
+      const { data: m, error } = await supabase
+        .from("meetings")
+        .insert({ lead_id: conv.lead_id, campaign_id: conv.campaign_id, conversation_id: conv.id, source: "manual", created_by: me.id })
+        .select("id")
+        .single();
+      if (error) return { ok: false, error: error.message };
+      // events are written by the service role only
+      if (env.supabaseServiceKey) {
+        await createAdminClient()
+          .from("events")
+          .insert({ type: "meeting.booked", lead_id: conv.lead_id, campaign_id: conv.campaign_id, sender_id: conv.sender_id, user_id: me.id, payload: { conversation_id: conv.id, meeting_id: m.id, source: "manual" } });
+      }
+    }
+    await supabase.from("conversations").update({ booked_at: now }).eq("lead_id", conv.lead_id).is("booked_at", null);
+  } else {
+    // "not booked": every live meeting for this lead is called off
+    await supabase.from("meetings").update({ canceled_at: now }).eq("lead_id", conv.lead_id).is("canceled_at", null);
+    await supabase.from("conversations").update({ booked_at: null }).eq("lead_id", conv.lead_id);
   }
   revalidatePath("/inbox");
   return { ok: true };

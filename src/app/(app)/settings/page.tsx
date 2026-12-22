@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { revokeInvite } from "@/lib/services/actions";
 import { InviteForm } from "./invite-form";
 import { integrationStatus } from "@/lib/integrations";
+import { env } from "@/lib/env";
 import { InboxWebhooks } from "./inbox-webhooks";
 import { HubspotPanel } from "./hubspot-panel";
 import { loadHubspotPanel } from "@/lib/services/hubspot";
@@ -71,6 +72,16 @@ export default async function SettingsPage() {
           ))}
           {me.role === "admin" && <InboxWebhooks />}
           <HubspotPanel panel={hubspot} admin={me.role === "admin"} />
+          <div className="py-3 text-sm">
+            <div className="font-medium">Booking webhooks</div>
+            <div className="text-[13px] text-muted">
+              Point a Calendly or Cal.com webhook here, signed with BOOKING_WEBHOOK_SECRET. A booking whose attendee email matches a lead marks them booked and stops their sequence.
+            </div>
+            <div className="mt-1.5 space-y-0.5 font-mono text-[12px]">
+              <div>Calendly: {env.appUrl.replace(/\/$/, "")}/api/webhooks/calendly</div>
+              <div>Cal.com: {env.appUrl.replace(/\/$/, "")}/api/webhooks/cal-com</div>
+            </div>
+          </div>
         </div>
       </section>
     </div>
