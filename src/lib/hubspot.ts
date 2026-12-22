@@ -1,30 +1,132 @@
 import "server-only";
 import { env } from "@/lib/env";
 
+/** Minimal HubSpot CRM client (private app token). Docs: https://developers.hubspot.com/docs/api/crm */
+
+export class HubspotError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
 type Obj = { id: string; properties: Record<string, string | null> };
 
-async function search(object: "contacts" | "companies", property: string, values: string[], props: string[]) {
-  if (!env.hubspotToken) throw new Error("HUBSPOT_ACCESS_TOKEN is not set.");
-  const res = await fetch(`https://api.hubapi.com/crm/v3/objects/${object}/search`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${env.hubspotToken}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      filterGroups: [{ filters: [{ propertyName: property, operator: "IN", values }] }],
-      properties: props,
-      limit: 100,
-    }),
+// HUBSPOT_DEFINED association type ids
+const ASSOC = { noteToContact: 202, emailToContact: 198, dealToContact: 3 } as const;
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!env.hubspotToken) throw new HubspotError(0, "HUBSPOT_ACCESS_TOKEN is not set.");
+  const res = await fetch(`https://api.hubapi.com${path}`, {
+    ...init,
+    headers: { authorization: `Bearer ${env.hubspotToken}`, "content-type": "application/json", ...init.headers },
     cache: "no-store",
+    signal: init.signal ?? AbortSignal.timeout(20_000),
   });
-  if (!res.ok) throw new Error(`HubSpot ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
-  return ((await res.json()) as { results?: Obj[] }).results ?? [];
+  if (!res.ok) throw new HubspotError(res.status, `HubSpot ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+async function search(object: "contacts" | "companies", property: string, values: string[], props: string[]) {
+  const r = await call<{ results?: Obj[] }>(`/crm/v3/objects/${object}/search`, {
+    method: "POST",
+    body: JSON.stringify({ filterGroups: [{ filters: [{ propertyName: property, operator: "IN", values }] }], properties: props, limit: 100 }),
+  });
+  return r.results ?? [];
 }
 
 /** Contacts by email (max 100 per call). */
 export function hubspotContactsByEmail(emails: string[]) {
-  return search("contacts", "email", emails, ["email", "lifecyclestage"]);
+  return search("contacts", "email", emails, ["email", "lifecyclestage", "hs_lead_status"]);
 }
 
 /** Companies by domain (max 100 per call). */
 export function hubspotCompaniesByDomain(domains: string[]) {
   return search("companies", "domain", domains, ["domain", "lifecyclestage", "name"]);
+}
+
+export function createContact(properties: Record<string, string>) {
+  return call<Obj>("/crm/v3/objects/contacts", { method: "POST", body: JSON.stringify({ properties }) });
+}
+
+export function updateContact(id: string, properties: Record<string, string>) {
+  return call<Obj>(`/crm/v3/objects/contacts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ properties }) });
+}
+
+const toContact = (contactId: string, typeId: number) => [
+  { to: { id: contactId }, types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId: typeId }] },
+];
+
+/** A note on the contact's timeline (LinkedIn activity, meetings). `html` is the note body. */
+export function createNote(o: { contactId: string; html: string; at: string }) {
+  return call<Obj>("/crm/v3/objects/notes", {
+    method: "POST",
+    body: JSON.stringify({ properties: { hs_timestamp: o.at, hs_note_body: o.html }, associations: toContact(o.contactId, ASSOC.noteToContact) }),
+  });
+}
+
+/** An email engagement on the contact's timeline. */
+export function createEmail(o: {
+  contactId: string;
+  at: string;
+  direction: "outgoing" | "incoming";
+  subject: string | null;
+  text: string;
+  from: { email: string | null; name?: string | null };
+  to: { email: string | null; name?: string | null };
+}) {
+  const person = (p: { email: string | null; name?: string | null }) => ({ email: p.email ?? "", firstName: p.name ?? "" });
+  return call<Obj>("/crm/v3/objects/emails", {
+    method: "POST",
+    body: JSON.stringify({
+      properties: {
+        hs_timestamp: o.at,
+        hs_email_direction: o.direction === "outgoing" ? "EMAIL" : "INCOMING_EMAIL",
+        hs_email_status: "SENT",
+        hs_email_subject: o.subject ?? "",
+        hs_email_text: o.text,
+        hs_email_headers: JSON.stringify({ from: person(o.from), to: [person(o.to)] }),
+      },
+      associations: toContact(o.contactId, ASSOC.emailToContact),
+    }),
+  });
+}
+
+export function createDeal(o: { contactId: string; name: string; pipeline: string; stage: string }) {
+  return call<Obj>("/crm/v3/objects/deals", {
+    method: "POST",
+    body: JSON.stringify({
+      properties: { dealname: o.name, pipeline: o.pipeline, dealstage: o.stage },
+      associations: toContact(o.contactId, ASSOC.dealToContact),
+    }),
+  });
+}
+
+/** Contact ids (of those given, max 100) that have at least one deal that isn't closed. */
+export async function contactsWithOpenDeals(contactIds: string[]): Promise<Map<string, string>> {
+  const open = new Map<string, string>();
+  if (!contactIds.length) return open;
+  const assoc = await call<{ results?: { from: { id: string }; to: { toObjectId: number | string }[] }[] }>(
+    "/crm/v4/associations/contacts/deals/batch/read",
+    { method: "POST", body: JSON.stringify({ inputs: contactIds.map((id) => ({ id })) }) },
+  );
+  const dealToContacts = new Map<string, string[]>();
+  for (const r of assoc.results ?? []) {
+    for (const t of r.to ?? []) {
+      const d = String(t.toObjectId);
+      dealToContacts.set(d, [...(dealToContacts.get(d) ?? []), r.from.id]);
+    }
+  }
+  const dealIds = [...dealToContacts.keys()];
+  for (let i = 0; i < dealIds.length; i += 100) {
+    const batch = await call<{ results?: Obj[] }>("/crm/v3/objects/deals/batch/read", {
+      method: "POST",
+      body: JSON.stringify({ properties: ["dealname", "hs_is_closed"], inputs: dealIds.slice(i, i + 100).map((id) => ({ id })) }),
+    });
+    for (const d of batch.results ?? []) {
+      if (d.properties.hs_is_closed === "true") continue;
+      for (const c of dealToContacts.get(d.id) ?? []) if (!open.has(c)) open.set(c, d.properties.dealname ?? d.id);
+    }
+  }
+  return open;
 }

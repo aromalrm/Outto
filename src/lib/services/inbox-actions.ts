@@ -179,9 +179,16 @@ export async function setSentiment(input: { conversationId: string; sentiment: s
     .from("conversations")
     .update({ sentiment: v.data.sentiment, sentiment_reason: `Set by ${me.full_name ?? me.email}` })
     .eq("id", v.data.conversationId)
-    .select("id, lead:leads(id, email, linkedin_url)")
+    .select("id, campaign_id, sender_id, lead:leads(id, email, linkedin_url)")
     .single();
   if (!conv) return { ok: false, error: "Conversation not found." };
+  const leadRef = conv.lead as unknown as { id: string } | null;
+  // a person's label counts like Claude's: HubSpot sync picks it up (events are written by the service role)
+  if (env.supabaseServiceKey && leadRef) {
+    await createAdminClient()
+      .from("events")
+      .insert({ type: "reply.labeled", lead_id: leadRef.id, campaign_id: conv.campaign_id, sender_id: conv.sender_id, user_id: me.id, payload: { conversation_id: conv.id, sentiment: v.data.sentiment, source: "manual" } });
+  }
   if (v.data.sentiment === "opt_out") {
     const lead = conv.lead as unknown as { id: string; email: string | null; linkedin_url: string | null } | null;
     if (lead) {
