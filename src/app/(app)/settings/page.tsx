@@ -1,0 +1,102 @@
+import { requireUser } from "@/lib/session";
+import { createClient } from "@/lib/supabase/server";
+import { PageHeader } from "@/components/app/page-header";
+import { Badge } from "@/components/ui/badge";
+import { revokeInvite } from "@/lib/services/actions";
+import { InviteForm } from "./invite-form";
+import { integrationStatus } from "@/lib/integrations";
+import { env } from "@/lib/env";
+import { InboxWebhooks } from "./inbox-webhooks";
+import { HubspotPanel } from "./hubspot-panel";
+import { loadHubspotPanel } from "@/lib/services/hubspot";
+import { listApiKeys } from "@/lib/services/api-keys";
+import { ApiKeys } from "./api-keys";
+import { listClaySubroutines, recentClayRuns } from "@/lib/services/clay";
+import { ClayPanel } from "./clay-panel";
+
+export const metadata = { title: "Settings · Outto" };
+
+export default async function SettingsPage() {
+  const me = await requireUser();
+  const supabase = await createClient();
+  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns] = await Promise.all([
+    supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
+    me.role === "admin"
+      ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
+      : Promise.resolve({ data: [] as { email: string; role: string; created_at: string }[] }),
+    loadHubspotPanel(),
+    listApiKeys(me.id),
+    listClaySubroutines(),
+    recentClayRuns(),
+  ]);
+
+  return (
+    <div className="max-w-[900px]">
+      <PageHeader title="Settings" description="Team, invites and integrations." />
+
+      <section className="mt-8">
+        <h2 className="display text-[22px]">Team</h2>
+        <table className="mt-3 w-full text-sm">
+          <tbody className="divide-y divide-line">
+            {users?.map((u) => (
+              <tr key={u.id}>
+                <td className="py-2.5">{u.full_name ?? "—"}</td>
+                <td className="py-2.5 font-mono text-[13px] text-muted">{u.email}</td>
+                <td className="py-2.5 text-right">
+                  <Badge tone={u.role === "admin" ? "solid" : "outline"}>{u.role}</Badge>
+                </td>
+              </tr>
+            ))}
+            {invites?.map((i) => (
+              <tr key={i.email} className="text-muted">
+                <td className="py-2.5">Invited</td>
+                <td className="py-2.5 font-mono text-[13px]">{i.email}</td>
+                <td className="py-2.5 text-right">
+                  <form action={revokeInvite} className="inline">
+                    <input type="hidden" name="email" value={i.email} />
+                    <button className="link text-[12px]">Revoke</button>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {me.role === "admin" && <InviteForm />}
+      </section>
+
+      <section className="mt-12">
+        <h2 className="display text-[22px]">Integrations</h2>
+        <p className="mt-1 text-sm text-muted">Keys are set as environment variables on the deployment.</p>
+        <div className="mt-3 divide-y divide-line">
+          {integrationStatus().map((i) => (
+            <div key={i.name} className="flex items-center justify-between py-3 text-sm">
+              <div>
+                <div className="font-medium">{i.name}</div>
+                <div className="text-[13px] text-muted">{i.purpose}</div>
+              </div>
+              <Badge tone={i.configured ? "solid" : "muted"}>{i.configured ? "Configured" : `Set ${i.env}`}</Badge>
+            </div>
+          ))}
+          {me.role === "admin" && <InboxWebhooks />}
+          <HubspotPanel panel={hubspot} admin={me.role === "admin"} />
+          <ClayPanel subroutines={clay} runs={clayRuns} admin={me.role === "admin"} />
+          <div className="py-3 text-sm">
+            <div className="font-medium">Booking webhooks</div>
+            <div className="text-[13px] text-muted">
+              Point a Calendly or Cal.com webhook here, signed with BOOKING_WEBHOOK_SECRET. A booking whose attendee email matches a lead marks them booked and stops their sequence.
+            </div>
+            <div className="mt-1.5 space-y-0.5 font-mono text-[12px]">
+              <div>Calendly: {env.appUrl.replace(/\/$/, "")}/api/webhooks/calendly</div>
+              <div>Cal.com: {env.appUrl.replace(/\/$/, "")}/api/webhooks/cal-com</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="mt-12 pb-10">
+        <h2 className="display text-[22px]">API keys</h2>
+        <ApiKeys keys={apiKeys} base={env.appUrl.replace(/\/$/, "")} />
+      </section>
+    </div>
+  );
+}

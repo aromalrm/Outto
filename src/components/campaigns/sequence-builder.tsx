@@ -1,0 +1,578 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Input, Label, Select } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  CONDITION_LABEL,
+  INVITE_NOTE_MAX,
+  STEP_LABEL,
+  defaultConfig,
+  stepContent,
+  validateSequence,
+  type Content,
+  type Jump,
+  type Step,
+  type StepType,
+} from "@/lib/campaigns/steps";
+import { VARIABLES, renderTemplate, type TemplateVars } from "@/lib/campaigns/template";
+import { saveSequence, previewLeads, previewAiStep, type PreviewLead } from "@/lib/services/sequence-actions";
+import { cn } from "@/lib/cn";
+
+type Cfg = Record<string, unknown>;
+
+const ADDABLE: StepType[] = ["view_profile", "invite", "wait_connected", "message", "email", "wait", "branch"];
+
+export function SequenceBuilder({
+  campaignId,
+  initial,
+  senders,
+  locked,
+}: {
+  campaignId: string;
+  initial: Step[];
+  senders: { linkedin: boolean; email: boolean };
+  locked: boolean;
+}) {
+  const [steps, setSteps] = useState<Step[]>(initial);
+  const [sel, setSel] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, startSave] = useTransition();
+
+  const issues = useMemo(() => validateSequence(steps, senders), [steps, senders]);
+  const current = steps[sel];
+
+  const update = (next: Step[]) => {
+    setSteps(next);
+    setDirty(true);
+    setMsg(null);
+  };
+  const setConfig = (cfg: Cfg) => update(steps.map((s, i) => (i === sel ? { ...s, config: cfg } : s)));
+  const add = (type: StepType) => {
+    const at = steps.length ? sel + 1 : 0;
+    const next = [...steps.slice(0, at), { id: crypto.randomUUID(), type, config: defaultConfig(type) }, ...steps.slice(at)];
+    update(next);
+    setSel(at);
+  };
+  const move = (dir: -1 | 1) => {
+    const j = sel + dir;
+    if (j < 0 || j >= steps.length) return;
+    const next = [...steps];
+    [next[sel], next[j]] = [next[j], next[sel]];
+    update(next);
+    setSel(j);
+  };
+  const remove = () => {
+    update(steps.filter((_, i) => i !== sel));
+    setSel(Math.max(0, sel - 1));
+  };
+  const save = () =>
+    startSave(async () => {
+      const r = await saveSequence(campaignId, steps);
+      setMsg(r.ok ? "Saved." : (r.error ?? "Couldn't save."));
+      if (r.ok) setDirty(false);
+    });
+
+  return (
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <div>
+        <div className="flex items-center justify-between">
+          <span className="font-mono text-[11px] uppercase text-muted">{steps.length} steps</span>
+          <div className="flex items-center gap-3">
+            {msg && <span className="text-[13px]">{msg}</span>}
+            <Button size="sm" onClick={save} disabled={saving || !dirty}>
+              {saving ? "Saving…" : dirty ? "Save sequence" : "Saved"}
+            </Button>
+          </div>
+        </div>
+        {locked && (
+          <p className="mt-3 border-l-2 border-ink pl-3 text-[13px]">
+            This campaign has launched. You can change wording and timings, but not add, remove or reorder steps.
+          </p>
+        )}
+
+        <ol className="mt-3 space-y-1">
+          {steps.map((s, i) => {
+            const stepIssues = issues.filter((x) => x.step === i + 1);
+            return (
+              <li key={s.id}>
+                <button
+                  onClick={() => setSel(i)}
+                  className={cn(
+                    "flex w-full items-start gap-3 px-3 py-2.5 text-left text-sm",
+                    i === sel ? "bg-ink text-paper" : "bg-fill hover:bg-fill-2",
+                  )}
+                >
+                  <span className="mt-0.5 w-5 font-mono text-[11px] opacity-70">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{STEP_LABEL[s.type]}</span>
+                    <span className="block truncate text-[12px] opacity-70">{summary(s, steps)}</span>
+                  </span>
+                  {stepIssues.some((x) => x.level === "error") && <span className="font-mono text-[11px]">!</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+
+        {!locked && (
+          <div className="mt-4">
+            <div className="font-mono text-[11px] uppercase text-muted">Add a step{steps.length ? ` after ${sel + 1}` : ""}</div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {ADDABLE.map((t) => (
+                <button key={t} onClick={() => add(t)} className="h-7 bg-fill px-2.5 text-[12px] hover:bg-fill-2">
+                  + {STEP_LABEL[t]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {issues.length > 0 && (
+          <ul className="mt-6 space-y-1 text-[13px]">
+            {issues.map((x, i) => (
+              <li key={i} className="flex gap-2">
+                <Badge tone={x.level === "error" ? "solid" : "outline"}>{x.level === "error" ? "Fix" : "Note"}</Badge>
+                <span>
+                  {x.step ? `Step ${x.step}: ` : ""}
+                  {x.message}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div>
+        {current ? (
+          <div className="bg-fill p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="display text-[22px]">
+                <span className="mr-2 font-mono text-[13px] text-muted">{String(sel + 1).padStart(2, "0")}</span>
+                {STEP_LABEL[current.type]}
+              </h3>
+              {!locked && (
+                <div className="flex gap-3 text-[13px]">
+                  <button className="link" onClick={() => move(-1)} disabled={sel === 0}>
+                    Up
+                  </button>
+                  <button className="link" onClick={() => move(1)} disabled={sel === steps.length - 1}>
+                    Down
+                  </button>
+                  <button className="link" onClick={remove}>
+                    Delete
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="mt-5">
+              <StepEditor key={current.id} step={current} index={sel} steps={steps} onChange={setConfig} campaignId={campaignId} />
+            </div>
+          </div>
+        ) : (
+          <div className="bg-fill p-10 text-center text-sm text-muted">Add a first step to start the sequence.</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function summary(s: Step, steps: Step[]): string {
+  const c = s.config as Cfg;
+  switch (s.type) {
+    case "view_profile":
+      return "Visit their profile as a warm touch";
+    case "invite":
+      return c.note ? "With a note" : "No note";
+    case "wait_connected":
+      return `Up to ${c.timeout_days} days, then ${jumpLabel(c.on_timeout as Jump, steps)}`;
+    case "wait":
+      return `${c.days} day${c.days === 1 ? "" : "s"}`;
+    case "branch":
+      return `If ${CONDITION_LABEL[c.condition as keyof typeof CONDITION_LABEL].toLowerCase()}, continue; else ${jumpLabel(c.if_false as Jump, steps)}`;
+    default: {
+      const content = stepContent(s);
+      if (!content) return "";
+      if (content.content.mode === "ai") return `AI: ${content.content.prompt || "no instructions yet"}`;
+      return (s.type === "email" ? `${(c.subject as string) || "No subject"} · ` : "") + content.content.template.replace(/\s+/g, " ");
+    }
+  }
+}
+
+function jumpLabel(j: Jump, steps: Step[]) {
+  if (j.to === "next") return "continue";
+  if (j.to === "end") return "end";
+  const i = steps.findIndex((s) => s.id === j.step_id);
+  return i < 0 ? "missing step" : `go to step ${i + 1}`;
+}
+
+function StepEditor({
+  step,
+  index,
+  steps,
+  onChange,
+  campaignId,
+}: {
+  step: Step;
+  index: number;
+  steps: Step[];
+  onChange: (c: Cfg) => void;
+  campaignId: string;
+}) {
+  const c = step.config as Cfg;
+  const set = (patch: Cfg) => onChange({ ...c, ...patch });
+
+  switch (step.type) {
+    case "view_profile":
+      return <p className="text-sm text-muted">Opens their LinkedIn profile, so your name shows up in their &ldquo;who viewed&rdquo; list before you reach out. Counts against the daily profile-view limit.</p>;
+    case "invite": {
+      const note = c.note as Content | null;
+      return (
+        <div className="space-y-4">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="accent-ink"
+              checked={!!note}
+              onChange={(e) => set({ note: e.target.checked ? { mode: "template", template: "Hi {{first_name|there}}, ", prompt: "" } : null })}
+            />
+            Add a note
+          </label>
+          {note ? (
+            <ContentEditor value={note} onChange={(v) => set({ note: v })} max={INVITE_NOTE_MAX} campaignId={campaignId} kind="invite" position={[index + 1, steps.length]} />
+          ) : (
+            <p className="text-sm text-muted">Invites without a note are accepted about as often and need no approval.</p>
+          )}
+        </div>
+      );
+    }
+    case "wait_connected":
+      return (
+        <div className="grid grid-cols-2 gap-4">
+          <NumberField label="Give up after (days)" value={c.timeout_days as number} min={1} max={60} onChange={(n) => set({ timeout_days: n })} />
+          <JumpField label="If they don't accept" value={c.on_timeout as Jump} index={index} steps={steps} onChange={(j) => set({ on_timeout: j })} />
+          <p className="col-span-2 text-[13px] text-muted">Moves on as soon as they accept. Outto checks for new connections every hour.</p>
+        </div>
+      );
+    case "wait":
+      return <NumberField label="Wait (days)" value={c.days as number} min={1} max={60} onChange={(n) => set({ days: n })} />;
+    case "branch":
+      return (
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Label htmlFor="cond">Continue if</Label>
+            <Select id="cond" value={c.condition as string} onChange={(e) => set({ condition: e.target.value })}>
+              {Object.entries(CONDITION_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <JumpField label="Otherwise" value={c.if_false as Jump} index={index} steps={steps} onChange={(j) => set({ if_false: j })} />
+        </div>
+      );
+    case "message":
+      return <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} kind="message" position={[index + 1, steps.length]} />;
+    case "email":
+      return (
+        <div className="space-y-4">
+          <div>
+            <Label htmlFor="subject">Subject</Label>
+            <Input id="subject" value={(c.subject as string) ?? ""} maxLength={300} onChange={(e) => set({ subject: e.target.value })} className="bg-paper" placeholder={(c.content as Content)?.mode === "ai" ? "Leave empty to let Claude write it" : "Quick question, {{first_name|there}}"} />
+            {!c.new_thread && index > 0 && <p className="mt-1 text-[12px] text-muted">If an earlier email went out, this one replies in its thread and uses &ldquo;Re:&rdquo; its subject instead.</p>}
+          </div>
+          <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} subject={c.subject as string} kind="email" position={[index + 1, steps.length]} />
+          <label className="flex items-center gap-2 text-[13px]">
+            <input type="checkbox" className="accent-ink" checked={!!c.new_thread} onChange={(e) => set({ new_thread: e.target.checked })} />
+            Start a new thread (otherwise replies in the thread of the previous email)
+          </label>
+        </div>
+      );
+  }
+}
+
+function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (n: number) => void }) {
+  return (
+    <div>
+      <Label>{label}</Label>
+      <Input
+        type="number"
+        value={value}
+        min={min}
+        max={max}
+        className="bg-paper"
+        onChange={(e) => onChange(Math.max(min, Math.min(max, Math.round(Number(e.target.value) || min))))}
+      />
+    </div>
+  );
+}
+
+function JumpField({ label, value, index, steps, onChange }: { label: string; value: Jump; index: number; steps: Step[]; onChange: (j: Jump) => void }) {
+  const v = value.to === "step" ? value.step_id : value.to;
+  return (
+    <div>
+      <Label>{label}</Label>
+      <Select
+        value={v}
+        className="bg-paper"
+        onChange={(e) => {
+          const x = e.target.value;
+          onChange(x === "next" || x === "end" ? { to: x } : { to: "step", step_id: x });
+        }}
+      >
+        <option value="next">Continue to the next step</option>
+        <option value="end">End the sequence</option>
+        {steps.slice(index + 2).map((s, k) => (
+          <option key={s.id} value={s.id}>
+            Jump to step {index + 3 + k}: {STEP_LABEL[s.type]}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
+}
+
+function ContentEditor({
+  value,
+  onChange,
+  max,
+  campaignId,
+  subject,
+  kind,
+  position,
+}: {
+  value: Content;
+  onChange: (v: Content) => void;
+  max?: number;
+  campaignId: string;
+  subject?: string;
+  kind: "invite" | "message" | "email";
+  position: [number, number];
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const insert = (name: string) => {
+    const el = ref.current;
+    const tag = `{{${name}}}`;
+    if (!el) return onChange({ ...value, template: value.template + tag });
+    const { selectionStart: a, selectionEnd: b } = el;
+    const next = value.template.slice(0, a) + tag + value.template.slice(b);
+    onChange({ ...value, template: next });
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(a + tag.length, a + tag.length);
+    });
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-1 text-[13px]">
+        {(["template", "ai"] as const).map((m) => (
+          <button
+            key={m}
+            onClick={() => onChange({ ...value, mode: m })}
+            className={cn("h-7 px-3", value.mode === m ? "bg-ink text-paper" : "bg-paper hover:bg-fill-2")}
+          >
+            {m === "template" ? "Template" : "Written by AI"}
+          </button>
+        ))}
+      </div>
+      {value.mode === "template" ? (
+        <>
+          <textarea
+            ref={ref}
+            value={value.template}
+            onChange={(e) => onChange({ ...value, template: e.target.value })}
+            rows={8}
+            className="w-full resize-y bg-paper p-3 text-sm outline-none focus:bg-fill-2"
+          />
+          <div className="flex flex-wrap items-center gap-1">
+            {Object.entries(VARIABLES).map(([k, v]) => (
+              <button key={k} title={v} onClick={() => insert(k)} className="h-6 bg-paper px-2 font-mono text-[11px] hover:bg-fill-2">
+                {k}
+              </button>
+            ))}
+            {max && (
+              <span className={cn("ml-auto font-mono text-[11px]", value.template.length > max ? "text-ink" : "text-muted")}>
+                {value.template.length} / {max}
+              </span>
+            )}
+          </div>
+          <p className="text-[12px] text-muted">
+            Add a fallback for anything that might be blank: <span className="font-mono">{"{{first_name|there}}"}</span>
+          </p>
+        </>
+      ) : (
+        <>
+          <textarea
+            value={value.prompt}
+            onChange={(e) => onChange({ ...value, prompt: e.target.value })}
+            rows={5}
+            placeholder="e.g. Reference something specific from their recent posts, connect it to the brief's angle, ask for a 15-minute call. Under 80 words."
+            className="w-full resize-y bg-paper p-3 text-sm outline-none placeholder:text-faint focus:bg-fill-2"
+          />
+          <p className="text-[12px] text-muted">
+            Claude drafts each message from the brief, their profile, recent posts and company. Every draft waits for approval.
+          </p>
+        </>
+      )}
+      {value.mode === "template" ? (
+        <Preview template={value.template} subject={subject} campaignId={campaignId} />
+      ) : (
+        <AiPreview instructions={value.prompt} campaignId={campaignId} kind={kind} position={position} subject={subject} />
+      )}
+    </div>
+  );
+}
+
+type AiResult = Awaited<ReturnType<typeof previewAiStep>>;
+
+/** Writes one sample with Claude for a real lead. Uses stored profile and posts; nothing is saved or sent. */
+function AiPreview({
+  instructions,
+  campaignId,
+  kind,
+  position,
+  subject,
+}: {
+  instructions: string;
+  campaignId: string;
+  kind: "invite" | "message" | "email";
+  position: [number, number];
+  subject?: string;
+}) {
+  const [q, setQ] = useState("");
+  const [leads, setLeads] = useState<PreviewLead[]>([]);
+  const [pick, setPick] = useState("");
+  const [result, setResult] = useState<AiResult | null>(null);
+  const [, startSearch] = useTransition();
+  const [writing, startWrite] = useTransition();
+
+  useEffect(() => {
+    const t = setTimeout(
+      () =>
+        startSearch(async () => {
+          try {
+            setLeads(await previewLeads(q, campaignId));
+          } catch {
+            setLeads([]);
+          }
+        }),
+      q ? 250 : 0,
+    );
+    return () => clearTimeout(t);
+  }, [q, campaignId]);
+
+  const lead = leads.find((l) => l.id === pick) ?? leads[0];
+  const write = () =>
+    lead &&
+    startWrite(async () => {
+      try {
+        setResult(await previewAiStep({ campaignId, leadId: lead.id, stepType: kind, instructions, stepNumber: position[0], stepCount: position[1], subject }));
+      } catch {
+        setResult({ ok: false, error: "Couldn't reach the server. Try again." });
+      }
+    });
+
+  return (
+    <div className="border-t border-line pt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[11px] uppercase text-muted">Sample for</span>
+        <Select value={lead?.id ?? ""} onChange={(e) => setPick(e.target.value)} className="h-7 max-w-[260px] bg-paper text-[12px]" aria-label="Preview lead">
+          {!leads.length && <option value="">Add leads to preview</option>}
+          {leads.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.label}
+            </option>
+          ))}
+        </Select>
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a lead" className="h-7 max-w-[160px] bg-paper text-[12px]" />
+        <Button size="sm" variant="secondary" onClick={write} disabled={!lead || writing}>
+          {writing ? "Writing…" : result ? "Write another" : "Write a sample"}
+        </Button>
+      </div>
+      {result && !result.ok && <p className="mt-2 border-l-2 border-ink pl-3 text-[12px]">{result.error}</p>}
+      {result?.ok && (
+        <>
+          <div className="mt-3 bg-paper p-4 text-sm">
+            {result.subject && <div className="mb-2 border-b border-line pb-2 font-medium">{result.subject}</div>}
+            <div className="whitespace-pre-wrap">{result.body}</div>
+          </div>
+          <p className="mt-2 text-[12px] text-muted">
+            Why: {result.rationale}
+            {!result.hasProfile && " No stored profile for this lead yet; live drafts fetch it first."}
+            {result.issues.length > 0 && <span className="text-ink"> {result.issues.join(". ")}.</span>}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+const SAMPLE: TemplateVars = {
+  first_name: "Jane",
+  last_name: "Doe",
+  full_name: "Jane Doe",
+  title: "Head of Growth",
+  company: "Acme",
+  location: "London",
+  sender_first_name: "Alex",
+  sender_name: "Alex Kim",
+};
+
+function Preview({ template, subject, campaignId }: { template: string; subject?: string; campaignId: string }) {
+  const [q, setQ] = useState("");
+  const [leads, setLeads] = useState<PreviewLead[]>([]);
+  const [pick, setPick] = useState<string>("");
+  const [, start] = useTransition();
+
+  useEffect(() => {
+    const t = setTimeout(
+      () =>
+        start(async () => {
+          try {
+            setLeads(await previewLeads(q, campaignId));
+          } catch {
+            setLeads([]); // preview is a convenience; never break the editor
+          }
+        }),
+      q ? 250 : 0,
+    );
+    return () => clearTimeout(t);
+  }, [q, campaignId]);
+
+  const lead = leads.find((l) => l.id === pick) ?? leads[0];
+  const vars: TemplateVars = lead?.vars ?? SAMPLE;
+  const body = renderTemplate(template, vars);
+  const subj = subject !== undefined ? renderTemplate(subject, vars) : null;
+  const missing = [...new Set([...body.missing, ...(subj?.missing ?? [])])];
+
+  return (
+    <div className="border-t border-line pt-4">
+      <div className="flex items-center gap-2">
+        <span className="font-mono text-[11px] uppercase text-muted">Preview for</span>
+        <Select value={lead?.id ?? ""} onChange={(e) => setPick(e.target.value)} className="h-7 max-w-[260px] bg-paper text-[12px]" aria-label="Preview lead">
+          {!leads.length && <option value="">Sample lead (no leads yet)</option>}
+          {leads.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.label}
+            </option>
+          ))}
+        </Select>
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a lead" className="h-7 max-w-[160px] bg-paper text-[12px]" />
+      </div>
+      <div className="mt-3 bg-paper p-4 text-sm">
+        {subj && <div className="mb-2 border-b border-line pb-2 font-medium">{subj.text || <span className="text-faint">No subject</span>}</div>}
+        <div className="whitespace-pre-wrap">{body.text || <span className="text-faint">Nothing to show yet.</span>}</div>
+      </div>
+      {lead && missing.length > 0 && (
+        <p className="mt-2 text-[12px]">
+          Missing for this lead: {missing.map((m) => `{{${m}}}`).join(", ")}. Add a fallback, or leads without it will be skipped.
+        </p>
+      )}
+    </div>
+  );
+}
+

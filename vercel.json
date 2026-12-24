@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "outto-tick": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/tick",
+      "requestMethod": "POST"
+    },
+    "outto-drafts": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/drafts",
+      "requestMethod": "POST"
+    },
+    "outto-inbox": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/inbox",
+      "requestMethod": "POST"
+    },
+    "outto-hubspot": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/hubspot",
+      "requestMethod": "POST"
+    }
+  }
+}
