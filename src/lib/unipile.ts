@@ -84,6 +84,16 @@ export function getAccount(id: string) {
   return call<UnipileAccount>(`/accounts/${encodeURIComponent(id)}`);
 }
 
+/** Disconnects the account from Unipile (it stops syncing and stops being billed). Already gone counts as done. */
+export async function deleteAccount(id: string) {
+  try {
+    await call(`/accounts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (err) {
+    if (err instanceof UnipileError && err.status === 404) return;
+    throw err;
+  }
+}
+
 export type SearchPage<T> = {
   object?: string;
   items: T[];

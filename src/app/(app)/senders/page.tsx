@@ -2,8 +2,10 @@ import { PageHeader, EmptyState } from "@/components/app/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LimitMeter } from "@/components/app/limit-meter";
-import { listSenders } from "@/lib/services/senders";
-import { connectSender, setSenderPaused } from "@/lib/services/actions";
+import { listSenders, seatBlocker } from "@/lib/services/senders";
+import { connectSender, removeSender, setSenderPaused } from "@/lib/services/actions";
+import { requireUser, requireWorkspace } from "@/lib/session";
+import { ConfirmButton } from "./confirm-button";
 import { ACTION_LABEL, effectiveDaily, mergeLimits, warmupDaysLeft, type Action } from "@/lib/limits";
 import { unipileConfigured } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
@@ -35,7 +37,15 @@ async function todayCounts() {
 
 export default async function SendersPage({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
-  const [senders, counts] = await Promise.all([listSenders(), todayCounts()]);
+  const [senders, counts, me, ws] = await Promise.all([listSenders(), todayCounts(), requireUser(), requireWorkspace()]);
+  const supabase = await createClient();
+  const [blocked, { data: usage }, { data: req }] = await Promise.all([
+    seatBlocker(ws.current.id),
+    supabase.rpc("seat_usage"),
+    sp.connected ? supabase.from("connect_requests").select("status, error").eq("id", sp.connected).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const seats = usage as { total: number | null; used: number; workspaces: { id: string; seats: number | null; used: number }[] } | null;
+  const here = seats?.workspaces.find((w) => w.id === ws.current.id);
 
   return (
     <div className="max-w-[1100px]">
@@ -44,11 +54,20 @@ export default async function SendersPage({ searchParams }: { searchParams: Prom
         description="LinkedIn accounts and mailboxes that send for the team. Limits reset daily in each sender's timezone."
         actions={
           <>
-            <ConnectButton channel="linkedin" label="Connect LinkedIn" />
+            <ConnectButton channel="linkedin" label="Connect LinkedIn" disabled={!!blocked} title={blocked ?? undefined} />
             <ConnectButton channel="email" label="Connect mailbox" variant="secondary" />
           </>
         }
       />
+
+      {seats && (
+        <p className="mt-4 font-mono text-[12px] text-muted">
+          LinkedIn seats: {here?.used ?? 0}
+          {here?.seats != null ? ` of ${here.seats} for this workspace` : " in this workspace"}
+          {seats.total != null ? ` · ${seats.used} of ${seats.total} used across the organization` : ""}
+          {blocked && <span className="text-ink"> · {blocked}</span>}
+        </p>
+      )}
 
       {!unipileConfigured && (
         <p className="mt-6 bg-fill p-3 font-mono text-[12px]">Setup needed: set UNIPILE_DSN and UNIPILE_API_KEY to connect accounts.</p>
@@ -58,7 +77,12 @@ export default async function SendersPage({ searchParams }: { searchParams: Prom
           Connection failed. {sp.connect_error !== "1" ? sp.connect_error : "Try again."}
         </p>
       )}
-      {sp.connected && (
+      {sp.connected && req?.status === "failed" && (
+        <p role="alert" className="mt-6 border-l-2 border-ink pl-3 text-[13px]">
+          LinkedIn connected, but Outto couldn&apos;t keep it: {req.error ?? "try again."} The account was disconnected again.
+        </p>
+      )}
+      {sp.connected && req?.status !== "failed" && (
         <p className="mt-6 border-l-2 border-ink pl-3 text-[13px]">
           Account connected. It appears below once Unipile confirms it, usually within a few seconds.
         </p>
@@ -104,7 +128,7 @@ export default async function SendersPage({ searchParams }: { searchParams: Prom
                   ))}
                 </div>
                 <div className="flex items-start gap-2">
-                  {s.status === "needs_reauth" && <ConnectButton channel={s.channel} label="Reconnect" size="sm" />}
+                  {s.status === "needs_reauth" && <ConnectButton channel={s.channel} label="Reconnect" size="sm" reconnect={s.id} />}
                   {(s.status === "ok" || s.status === "paused") && (
                     <form action={setSenderPaused}>
                       <input type="hidden" name="id" value={s.id} />
@@ -112,6 +136,16 @@ export default async function SendersPage({ searchParams }: { searchParams: Prom
                       <Button variant="secondary" size="sm">
                         {s.status === "paused" ? "Resume" : "Pause"}
                       </Button>
+                    </form>
+                  )}
+                  {(s.owner_user_id === me.id || me.role === "admin") && (
+                    <form action={removeSender}>
+                      <input type="hidden" name="id" value={s.id} />
+                      <ConfirmButton
+                        message={`Remove ${s.display_name ?? s.handle ?? "this account"}? It stops sending, disconnects from Unipile${s.channel === "linkedin" ? " and frees its LinkedIn seat" : ""}. Leads waiting on it stay where they are until you pick another sender. History stays.`}
+                      >
+                        Remove
+                      </ConfirmButton>
                     </form>
                   )}
                 </div>
@@ -129,17 +163,24 @@ function ConnectButton({
   label,
   variant = "primary",
   size = "md",
+  disabled,
+  title,
+  reconnect,
 }: {
   channel: "linkedin" | "email";
   label: string;
   variant?: "primary" | "secondary";
   size?: "sm" | "md";
+  disabled?: boolean;
+  title?: string;
+  reconnect?: string;
 }) {
   return (
     <form action={connectSender}>
       <input type="hidden" name="channel" value={channel} />
       <input type="hidden" name="returnTo" value="/senders" />
-      <Button variant={variant} size={size}>
+      {reconnect && <input type="hidden" name="reconnect" value={reconnect} />}
+      <Button variant={variant} size={size} disabled={disabled} title={title}>
         {label}
       </Button>
     </form>

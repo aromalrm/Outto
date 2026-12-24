@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
-import { createHostedAuthLink, getAccount, type UnipileAccount } from "@/lib/unipile";
+import { createHostedAuthLink, deleteAccount, getAccount, type UnipileAccount } from "@/lib/unipile";
 import { DEFAULT_LIMITS } from "@/lib/limits";
 import { env } from "@/lib/env";
 
@@ -17,9 +17,23 @@ export async function listSenders() {
   return data;
 }
 
+export class SeatError extends Error {}
+
+/** Why this workspace can't connect another LinkedIn account right now, or null. */
+export async function seatBlocker(workspaceId: string) {
+  const { data, error } = await (await createClient()).rpc("seat_blocker", { p_ws: workspaceId });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}
+
 /** Creates a pending connect request and a Unipile hosted-auth URL for it. */
-export async function startConnect(userId: string, channel: Channel, returnTo: string) {
+export async function startConnect(userId: string, channel: Channel, returnTo: string, workspaceId: string, opts: { reconnect?: boolean } = {}) {
   const supabase = await createClient();
+  // LinkedIn accounts take a seat; say so before the person goes through LinkedIn's login
+  if (channel === "linkedin" && !opts.reconnect) {
+    const blocked = await seatBlocker(workspaceId);
+    if (blocked) throw new SeatError(blocked);
+  }
   const { data: req, error } = await supabase
     .from("connect_requests")
     .insert({ user_id: userId, channel })
@@ -84,11 +98,20 @@ export async function completeConnect(requestId: string, accountId: string) {
   const d = describe(acc);
   const { data: owner } = await admin.from("users").select("timezone").eq("id", req.user_id).single();
 
-  const { data: existing } = await admin
-    .from("sender_accounts")
-    .select("id")
-    .eq("unipile_account_id", accountId)
-    .maybeSingle();
+  const { data: same } = await admin.from("sender_accounts").select("id, unipile_account_id").eq("unipile_account_id", accountId).maybeSingle();
+  // reconnecting a LinkedIn account or mailbox that's already here (Unipile gives it a new id): keep its row and its seat
+  const { data: earlier } = same || !d.handle
+    ? { data: null }
+    : await admin
+        .from("sender_accounts")
+        .select("id, unipile_account_id")
+        .eq("workspace_id", req.workspace_id)
+        .eq("channel", d.channel)
+        .eq("handle", d.handle)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+  const existing = same ?? earlier;
 
   const row = {
     owner_user_id: req.user_id,
@@ -114,7 +137,22 @@ export async function completeConnect(requestId: string, accountId: string) {
         })
         .select("id")
         .single();
-  if (error) throw error;
+  if (error) {
+    // no seat left (taken since the connect started): don't keep, or pay for, an account Outto can't use
+    if (error.code === "OT001") {
+      await deleteAccount(accountId).catch((e) => console.error("couldn't remove unseated Unipile account", accountId, e));
+      await admin
+        .from("connect_requests")
+        .update({ status: "failed", unipile_account_id: accountId, error: error.message, completed_at: new Date().toISOString() })
+        .eq("id", requestId);
+      return { ok: false as const, reason: error.message };
+    }
+    throw error;
+  }
+  // the replaced connection is dead weight at Unipile
+  if (existing?.unipile_account_id && existing.unipile_account_id !== accountId) {
+    await deleteAccount(existing.unipile_account_id).catch((e) => console.error("couldn't remove replaced Unipile account", e));
+  }
 
   await admin
     .from("connect_requests")
@@ -146,5 +184,7 @@ export async function updateSenderStatus(accountId: string, message: string) {
     .eq("unipile_account_id", accountId);
   // a healthy report doesn't undo a pause someone chose; a broken account still shows as broken
   if (status === "ok" || status === "connecting") q = q.neq("status", "paused");
-  await q;
+  const { error } = await q;
+  // a removed account that comes back while every seat is taken stays removed
+  if (error && error.code !== "OT001") throw error;
 }

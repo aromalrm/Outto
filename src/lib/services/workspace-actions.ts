@@ -115,3 +115,18 @@ export async function renameOrganization(input: { name: string }): Promise<Resul
   revalidatePath("/", "layout");
   return { ok: true };
 }
+
+/** Sets aside LinkedIn seats for a workspace (null: it shares whatever the organization has free). */
+export async function setWorkspaceSeats(input: { id: string; seats: number | null }): Promise<Result> {
+  const { error: denied } = await adminOnly();
+  if (denied) return { ok: false, error: denied };
+  const v = z.object({ id: Id, seats: z.number().int().min(0).max(10_000).nullable() }).safeParse(input);
+  if (!v.success) return { ok: false, error: "Seats must be a whole number." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("workspaces").update({ linkedin_seats: v.data.seats }).eq("id", v.data.id).select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "Workspace not found." };
+  revalidatePath("/settings");
+  revalidatePath("/senders");
+  return { ok: true };
+}

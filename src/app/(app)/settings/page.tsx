@@ -1,5 +1,5 @@
 import { requireUser, requireWorkspace } from "@/lib/session";
-import { WorkspacesPanel } from "./workspaces-panel";
+import { WorkspacesPanel, type Seats } from "./workspaces-panel";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/app/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,7 @@ export const metadata = { title: "Settings · Outto" };
 export default async function SettingsPage() {
   const [me, ws] = await Promise.all([requireUser(), requireWorkspace()]);
   const supabase = await createClient();
-  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }] = await Promise.all([
+  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }] = await Promise.all([
     supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
     me.role === "admin"
       ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
@@ -31,6 +31,7 @@ export default async function SettingsPage() {
     recentClayRuns(),
     supabase.from("organizations").select("name").maybeSingle(),
     me.role === "admin" ? supabase.from("workspace_members").select("user_id, workspace_id") : Promise.resolve({ data: [] as { user_id: string; workspace_id: string }[] }),
+    supabase.rpc("seat_usage"),
   ]);
 
   return (
@@ -44,6 +45,7 @@ export default async function SettingsPage() {
             org={org?.name ?? "My organization"}
             workspaces={ws.all}
             current={ws.current.id}
+            seats={seats as Seats | null}
             members={(users ?? []).map((u) => ({
               id: u.id,
               label: u.full_name ?? u.email,

@@ -4,9 +4,11 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser, requireWorkspace } from "@/lib/session";
-import { createClient } from "@/lib/supabase/server";
-import { startConnect } from "@/lib/services/senders";
-import { UnipileError } from "@/lib/unipile";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { SeatError, startConnect } from "@/lib/services/senders";
+import { deleteAccount, UnipileError } from "@/lib/unipile";
+import { currentActor } from "@/lib/agent/actor";
+import { env } from "@/lib/env";
 
 export async function connectSender(form: FormData) {
   const user = await requireUser();
@@ -16,14 +18,46 @@ export async function connectSender(form: FormData) {
   const returnTo = asked.startsWith("/") && !asked.startsWith("//") && !asked.includes("\\") ? asked : "/senders";
   let url: string;
   try {
-    url = await startConnect(user.id, channel, returnTo);
+    // reconnecting an account that's still here reuses its seat
+    const again = z.uuid().safeParse(form.get("reconnect"));
+    let reconnect = false;
+    if (again.success) {
+      const { data: s } = await (await createClient()).from("sender_accounts").select("status").eq("id", again.data).maybeSingle();
+      reconnect = !!s && s.status !== "disconnected";
+    }
+    url = await startConnect(user.id, channel, returnTo, (await requireWorkspace()).current.id, { reconnect });
   } catch (e) {
-    const msg = e instanceof UnipileError ? e.message : "Could not start the connection.";
+    const msg = e instanceof UnipileError || e instanceof SeatError ? e.message : "Could not start the connection.";
     const back = new URL(returnTo, "http://x");
     back.searchParams.set("connect_error", msg);
     redirect(back.pathname + back.search);
   }
   redirect(url);
+}
+
+/**
+ * Disconnects a sender for good: Unipile drops it, its LinkedIn seat is freed, and campaigns stop
+ * using it. Its history stays. The owner or an admin can do this.
+ */
+export async function removeSender(form: FormData) {
+  const me = await requireUser();
+  if (currentActor()) return;
+  const id = z.uuid().parse(form.get("id"));
+  const supabase = await createClient();
+  const { data: s } = await supabase.from("sender_accounts").select("id, owner_user_id, unipile_account_id").eq("id", id).maybeSingle();
+  if (!s || (s.owner_user_id !== me.id && me.role !== "admin")) redirect("/senders?connect_error=" + encodeURIComponent("Only the account's owner or an admin can remove it."));
+  if (s.unipile_account_id) {
+    try {
+      await deleteAccount(s.unipile_account_id);
+    } catch (e) {
+      redirect("/senders?connect_error=" + encodeURIComponent(e instanceof UnipileError ? e.message : "Unipile didn't remove the account. Try again."));
+    }
+  }
+  const db = env.supabaseServiceKey ? createAdminClient() : supabase;
+  await db.from("sender_accounts").update({ status: "disconnected", status_detail: "Removed in Outto", unipile_account_id: null }).eq("id", id);
+  if (env.supabaseServiceKey) await db.from("events").insert({ type: "sender.removed", sender_id: id, user_id: me.id });
+  revalidatePath("/senders");
+  revalidatePath("/", "layout");
 }
 
 export async function setSenderPaused(form: FormData) {
