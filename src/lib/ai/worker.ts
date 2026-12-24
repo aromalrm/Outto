@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { DraftGenerationError } from "./claude";
-import { DraftDeferred, generateStepDraft } from "./drafts";
+import { DraftDeferred, generateStepDraft, useFallback } from "./drafts";
 
 export const MAX_GENERATION_ATTEMPTS = 3;
 /** Worst case for one draft: two Claude calls (45s, one retry each) plus two 15s Unipile fetches. */
@@ -9,7 +9,7 @@ const WORST_DRAFT_MS = 210_000;
 /** The lease in claim_pending_drafts: a draft is re-claimable 5 minutes after generating_at. */
 const LEASE_MS = 5 * 60_000;
 
-export type DraftWorkerReport = { claimed: number; written: number; deferred: number; released: number; retrying: number; failed: number; errors: string[] };
+export type DraftWorkerReport = { claimed: number; written: number; deferred: number; released: number; retrying: number; fallback: number; failed: number; errors: string[] };
 
 /**
  * Writes pending AI drafts a few at a time. A draft is only started while there is still time to finish it
@@ -19,7 +19,7 @@ export async function runDraftWorker(opts: { limitMs?: number; batch?: number; c
   const started = Date.now();
   const lastStart = started + (opts.limitMs ?? 290_000) - WORST_DRAFT_MS;
   const db = createAdminClient();
-  const report: DraftWorkerReport = { claimed: 0, written: 0, deferred: 0, released: 0, retrying: 0, failed: 0, errors: [] };
+  const report: DraftWorkerReport = { claimed: 0, written: 0, deferred: 0, released: 0, retrying: 0, fallback: 0, failed: 0, errors: [] };
 
   // give a claimed draft back: re-claimable at `at` (default now), and the claim's try doesn't count
   const release = (d: { id: string; generation_attempts: number }, at = new Date(), error: string | null = null) =>
@@ -60,6 +60,11 @@ export async function runDraftWorker(opts: { limitMs?: number; batch?: number; c
           const retryable = err instanceof DraftGenerationError ? err.retryable : true;
           report.errors.push(`draft ${d.id}: ${message}`);
           if (!retryable || d.generation_attempts >= MAX_GENERATION_ATTEMPTS) {
+            // the step's fallback copy goes to review instead, if it has one
+            if (await useFallback(db, d.id, message).catch(() => false)) {
+              report.fallback++;
+              continue;
+            }
             // stays visible in Approvals with a retry button; the lead waits on this step
             await db.from("drafts").update({ status: "failed", error: message, generating_at: null }).eq("id", d.id).eq("status", "pending_generation");
             report.failed++;

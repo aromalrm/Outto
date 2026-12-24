@@ -24,7 +24,17 @@ import {
   type StepType,
 } from "@/lib/campaigns/steps";
 import { VARIABLES, renderTemplate, type TemplateVars } from "@/lib/campaigns/template";
-import { saveSequence, previewLeads, previewAiStep, type PreviewLead } from "@/lib/services/sequence-actions";
+import {
+  saveSequence,
+  previewLeads,
+  previewAiStep,
+  listSavedPrompts,
+  savePrompt,
+  deletePrompt,
+  type PreviewLead,
+  type SavedPrompt,
+} from "@/lib/services/sequence-actions";
+import { hasInstructions } from "@/lib/campaigns/fill";
 import { cn } from "@/lib/cn";
 
 type Cfg = Record<string, unknown>;
@@ -334,7 +344,7 @@ function StepEditor({
               type="checkbox"
               className="accent-ink"
               checked={!!note}
-              onChange={(e) => set({ note: e.target.checked ? { mode: "template", template: "Hi {{first_name|there}}, ", prompt: "" } : null })}
+              onChange={(e) => set({ note: e.target.checked ? { mode: "template", template: "Hi {{first_name|there}}, ", prompt: "", fallback: "" } : null })}
             />
             Add a note
           </label>
@@ -485,6 +495,7 @@ function ContentEditor({
   position: [number, number];
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const filling = value.mode === "template" && hasInstructions(value.template);
   const insert = (name: string) => {
     const el = ref.current;
     const tag = `{{${name}}}`;
@@ -533,7 +544,8 @@ function ContentEditor({
             )}
           </div>
           <p className="text-[12px] text-muted">
-            Add a fallback for anything that might be blank: <span className="font-mono">{"{{first_name|there}}"}</span>
+            Add a fallback for anything that might be blank: <span className="font-mono">{"{{first_name|there}}"}</span>. Put an instruction in square brackets
+            and Claude writes just that part for each lead: <span className="font-mono">[one line about their latest post]</span>.
           </p>
         </>
       ) : (
@@ -545,15 +557,38 @@ function ContentEditor({
             placeholder="e.g. Reference something specific from their recent posts, connect it to the brief's angle, ask for a 15-minute call. Under 80 words."
             className="w-full resize-y bg-paper p-3 text-sm outline-none placeholder:text-faint focus:bg-fill-2"
           />
+          <PromptLibrary prompt={value.prompt} kind={kind} onPick={(prompt) => onChange({ ...value, prompt })} />
           <p className="text-[12px] text-muted">
             Claude drafts each message from the brief, their profile, recent posts and company. Every draft waits for approval.
           </p>
         </>
       )}
-      {value.mode === "template" ? (
+      {(value.mode === "ai" || filling) && (
+        <div className="space-y-1">
+          <Label>Fallback copy</Label>
+          <textarea
+            value={value.fallback ?? ""}
+            onChange={(e) => onChange({ ...value, fallback: e.target.value })}
+            rows={3}
+            placeholder={"Hi {{first_name|there}}, ..."}
+            className="w-full resize-y bg-paper p-3 text-sm outline-none placeholder:text-faint focus:bg-fill-2"
+          />
+          <p className="text-[12px] text-muted">
+            Sent for review instead if Claude can&apos;t write this message, or a {"{{variable}}"} is blank for a lead. Leave empty to hold the lead until you retry.
+          </p>
+        </div>
+      )}
+      {value.mode === "template" && !filling ? (
         <Preview template={value.template} subject={subject} campaignId={campaignId} />
       ) : (
-        <AiPreview instructions={value.prompt} campaignId={campaignId} kind={kind} position={position} subject={subject} />
+        <AiPreview
+          instructions={value.mode === "ai" ? value.prompt : ""}
+          template={filling ? value.template : undefined}
+          campaignId={campaignId}
+          kind={kind}
+          position={position}
+          subject={subject}
+        />
       )}
     </div>
   );
@@ -561,15 +596,23 @@ function ContentEditor({
 
 type AiResult = Awaited<ReturnType<typeof previewAiStep>>;
 
-/** Writes one sample with Claude for a real lead. Uses stored profile and posts; nothing is saved or sent. */
+/** How many leads one "Write samples" click covers. */
+const SAMPLE_LEADS = 3;
+
+/**
+ * Writes samples with Claude for a few real leads side by side, so the prompt can be judged on more than one person.
+ * Uses stored profile and posts; nothing is saved or sent.
+ */
 function AiPreview({
   instructions,
+  template,
   campaignId,
   kind,
   position,
   subject,
 }: {
   instructions: string;
+  template?: string;
   campaignId: string;
   kind: ContentStepType;
   position: [number, number];
@@ -578,7 +621,7 @@ function AiPreview({
   const [q, setQ] = useState("");
   const [leads, setLeads] = useState<PreviewLead[]>([]);
   const [pick, setPick] = useState("");
-  const [result, setResult] = useState<AiResult | null>(null);
+  const [results, setResults] = useState<{ lead: PreviewLead; result: AiResult }[]>([]);
   const [, startSearch] = useTransition();
   const [writing, startWrite] = useTransition();
 
@@ -597,22 +640,39 @@ function AiPreview({
     return () => clearTimeout(t);
   }, [q, campaignId]);
 
-  const lead = leads.find((l) => l.id === pick) ?? leads[0];
+  // the chosen lead first, then the next few in the list
+  const first = leads.find((l) => l.id === pick) ?? leads[0];
+  const batch = first ? [first, ...leads.filter((l) => l.id !== first.id)].slice(0, SAMPLE_LEADS) : [];
   const write = () =>
-    lead &&
+    batch.length &&
     startWrite(async () => {
-      try {
-        setResult(await previewAiStep({ campaignId, leadId: lead.id, stepType: kind, instructions, stepNumber: position[0], stepCount: position[1], subject }));
-      } catch {
-        setResult({ ok: false, error: "Couldn't reach the server. Try again." });
-      }
+      const out = await Promise.all(
+        batch.map(async (lead) => {
+          try {
+            const result = await previewAiStep({
+              campaignId,
+              leadId: lead.id,
+              stepType: kind,
+              instructions,
+              template,
+              stepNumber: position[0],
+              stepCount: position[1],
+              subject,
+            });
+            return { lead, result };
+          } catch {
+            return { lead, result: { ok: false as const, error: "Couldn't reach the server. Try again." } };
+          }
+        }),
+      );
+      setResults(out);
     });
 
   return (
     <div className="border-t border-line pt-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[11px] uppercase text-muted">Sample for</span>
-        <Select value={lead?.id ?? ""} onChange={(e) => setPick(e.target.value)} className="h-7 max-w-[260px] bg-paper text-[12px]" aria-label="Preview lead">
+        <span className="font-mono text-[11px] uppercase text-muted">Samples starting with</span>
+        <Select value={first?.id ?? ""} onChange={(e) => setPick(e.target.value)} className="h-7 max-w-[260px] bg-paper text-[12px]" aria-label="Preview lead">
           {!leads.length && <option value="">Add leads to preview</option>}
           {leads.map((l) => (
             <option key={l.id} value={l.id}>
@@ -621,23 +681,109 @@ function AiPreview({
           ))}
         </Select>
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a lead" className="h-7 max-w-[160px] bg-paper text-[12px]" />
-        <Button size="sm" variant="secondary" onClick={write} disabled={!lead || writing}>
-          {writing ? "Writing…" : result ? "Write another" : "Write a sample"}
+        <Button size="sm" variant="secondary" onClick={write} disabled={!batch.length || writing}>
+          {writing ? "Writing…" : results.length ? "Write again" : `Write ${batch.length > 1 ? `${batch.length} samples` : "a sample"}`}
         </Button>
       </div>
-      {result && !result.ok && <p className="mt-2 border-l-2 border-ink pl-3 text-[12px]">{result.error}</p>}
-      {result?.ok && (
-        <>
-          <div className="mt-3 bg-paper p-4 text-sm">
-            {result.subject && <div className="mb-2 border-b border-line pb-2 font-medium">{result.subject}</div>}
-            <div className="whitespace-pre-wrap">{result.body}</div>
+      <div className="mt-3 space-y-3">
+        {results.map(({ lead, result }) => (
+          <div key={lead.id}>
+            <div className="mb-1 font-mono text-[11px] uppercase text-muted">{lead.label}</div>
+            {!result.ok ? (
+              <p className="border-l-2 border-ink pl-3 text-[12px]">{result.error}</p>
+            ) : (
+              <>
+                <div className="bg-paper p-4 text-sm">
+                  {result.subject && <div className="mb-2 border-b border-line pb-2 font-medium">{result.subject}</div>}
+                  <div className="whitespace-pre-wrap">{result.body}</div>
+                </div>
+                <p className="mt-1 text-[12px] text-muted">
+                  Why: {result.rationale}
+                  {!result.hasProfile && " No stored profile for this lead yet; live drafts fetch it first."}
+                  {result.issues.length > 0 && <span className="text-ink"> {result.issues.join(". ")}.</span>}
+                </p>
+              </>
+            )}
           </div>
-          <p className="mt-2 text-[12px] text-muted">
-            Why: {result.rationale}
-            {!result.hasProfile && " No stored profile for this lead yet; live drafts fetch it first."}
-            {result.issues.length > 0 && <span className="text-ink"> {result.issues.join(". ")}.</span>}
-          </p>
-        </>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The team's saved prompts: load one into this step, or save this step's prompt for reuse. */
+function PromptLibrary({ prompt, kind, onPick }: { prompt: string; kind: ContentStepType; onPick: (prompt: string) => void }) {
+  const [prompts, setPrompts] = useState<SavedPrompt[] | null>(null);
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+
+  const load = () =>
+    start(async () => {
+      try {
+        setPrompts(await listSavedPrompts(kind));
+      } catch {
+        setNote("Couldn't load saved prompts.");
+      }
+    });
+  const save = () =>
+    start(async () => {
+      const r = await savePrompt({ name, prompt, stepType: kind }).catch(() => ({ ok: false as const, error: "Couldn't reach the server." }));
+      if (!r.ok) return setNote(r.error);
+      setNaming(false);
+      setName("");
+      setNote("Saved to the prompt library.");
+      setPrompts(await listSavedPrompts(kind).catch(() => prompts));
+    });
+  const remove = (id: string) =>
+    start(async () => {
+      const r = await deletePrompt({ id }).catch(() => ({ ok: false, error: "Couldn't reach the server." }));
+      if (!r.ok) return setNote(r.error ?? "Couldn't delete it.");
+      setPrompts((p) => p?.filter((x) => x.id !== id) ?? null);
+    });
+
+  return (
+    <div className="space-y-2 text-[12px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => (prompts ? setPrompts(null) : load())} disabled={busy && !prompts}>
+          {prompts ? "Hide saved prompts" : "Use a saved prompt"}
+        </Button>
+        {!naming ? (
+          <Button size="sm" variant="secondary" onClick={() => setNaming(true)} disabled={!prompt.trim()}>
+            Save this prompt
+          </Button>
+        ) : (
+          <>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name it" maxLength={80} className="h-7 max-w-[200px] bg-paper text-[12px]" />
+            <Button size="sm" onClick={save} disabled={busy || !name.trim()}>
+              Save
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setNaming(false)}>
+              Cancel
+            </Button>
+          </>
+        )}
+        {note && <span className="text-muted">{note}</span>}
+      </div>
+      {prompts && (
+        <div className="space-y-1">
+          {!prompts.length && <p className="text-muted">No saved prompts yet. Write one and save it to reuse it in other steps and campaigns.</p>}
+          {prompts.map((p) => (
+            <div key={p.id} className="flex items-start gap-2 bg-paper p-2">
+              <button className="flex-1 text-left hover:underline" onClick={() => onPick(p.prompt)} title={p.prompt}>
+                <span className="font-medium">{p.name}</span>
+                {p.step_type && p.step_type !== kind && <span className="text-muted"> · {STEP_LABEL[p.step_type as StepType] ?? p.step_type}</span>}
+                <span className="block truncate text-muted">{p.prompt}</span>
+              </button>
+              {p.mine && (
+                <button className="text-muted hover:text-ink" onClick={() => remove(p.id)} aria-label={`Delete ${p.name}`}>
+                  Delete
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

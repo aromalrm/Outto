@@ -28,6 +28,8 @@ export type DraftContext = {
   /** Email only: this email replies in the thread of an earlier one. */
   threaded?: boolean;
   feedback?: { instruction: string; previous: string } | null;
+  /** A template with [instruction] spans, variables already filled in: Claude writes only the spans. */
+  fill?: string | null;
 };
 
 export type LeadProfile = {
@@ -158,6 +160,7 @@ export function buildDraftPrompt(c: DraftContext) {
     tag("lead_profile", profile),
     tag("lead_posts", posts),
     tag("earlier_messages", earlier),
+    c.fill ? tag("template", c.fill) : "",
     c.feedback ? tag("previous_draft", c.feedback.previous) : "",
     c.feedback ? tag("reviewer_feedback", c.feedback.instruction) : "",
     tag(
@@ -166,6 +169,9 @@ export function buildDraftPrompt(c: DraftContext) {
         `Write step ${c.stepNumber} of ${c.stepCount}: ${STEP_DESC[c.stepType]}.`,
         c.earlier.length ? "This is a follow-up; the earlier messages are above." : "This is the first message to this person.",
         c.instructions ? `Instructions for this step: ${c.instructions}` : "",
+        c.fill
+          ? "Fill in the template above. Replace each [bracketed instruction], brackets included, with text for this lead that does what it says. Keep every other word, line break and punctuation of the template exactly as written, and return the whole message."
+          : "",
         c.feedback ? "Rewrite the previous draft following the reviewer's feedback." : "",
         c.stepType === "email" && c.threaded ? "This email replies in the same thread as the earlier email, so don't re-introduce yourself." : "",
         c.stepType === "comment_post"

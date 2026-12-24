@@ -104,6 +104,8 @@ const STEP_HELP = [
   "branch { condition: 'connected' | 'has_email' | 'has_linkedin' | 'opened_message' | 'open_profile' | 'field', field?: string, op?: 'is_set' | 'not_set' | 'equals' | 'contains', value?: string, if_true: Jump, if_false: Jump } (field: a lead column such as title, location, company, email, tags, or a custom property);",
   "add_tag { tag: string } (adds a tag to the lead; no LinkedIn action).",
   "Content = { mode: 'template', template: 'Hi {{first_name|there}}, …' } or { mode: 'ai', prompt: 'what this message should do' }.",
+  "In a template, text in [square brackets] is an instruction: Claude writes just that part for each lead and keeps the rest word for word, e.g. 'Hi {{first_name}}, [one line about their latest post]. Worth a chat?'.",
+  "Add fallback: 'plain template' to AI or bracketed steps: it goes for review instead when Claude can't write the message or a {{variable}} is blank.",
   "Jump = { to: 'next' } | { to: 'end' } | { to: 'step', step_id }. Give steps ids to jump to them.",
 ].join(" ");
 

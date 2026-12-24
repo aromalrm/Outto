@@ -22,6 +22,7 @@ import {
   type UnipilePost,
 } from "@/lib/unipile";
 import { toVoiceFile } from "@/lib/voice/audio";
+import { hasInstructions } from "@/lib/campaigns/fill";
 import { VOICE_BUCKET } from "@/lib/voice/storage";
 import { MAX_ATTEMPTS, capsFor, latestOwnPost, postForComment, publicIdFromUrl, randomGap, replySubject, retryDelayMinutes, textToHtml } from "./pure";
 import { threadSubject } from "./thread";
@@ -205,8 +206,23 @@ async function createStepDraft(db: Db, enrollmentId: string, step: Step, lead: L
     const subject = root ? { text: replySubject(root), missing: [] as string[] } : content.subject !== undefined ? renderTemplate(content.subject, vars) : null;
     const missing = [...new Set([...body.missing, ...(subject?.missing ?? [])])];
     // a voice note's talking points are a reminder for the sender, not sent: a gap doesn't matter
-    if (missing.length && step.type !== "voice_note") return { created: false, missing };
-    draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars, threaded: !!root } };
+    if (missing.length && step.type !== "voice_note") {
+      // a blank {{variable}}: the step's fallback copy goes to review instead, if it has one
+      const fb = content.content.fallback?.trim() ? renderTemplate(content.content.fallback, vars) : null;
+      if (!fb || fb.missing.length) return { created: false, missing };
+      const reason = `no value for ${missing.map((m) => `{{${m}}}`).join(", ")}`;
+      draft = {
+        body: fb.text,
+        subject: subject && !subject.missing.length ? subject.text : null,
+        status: "awaiting_review",
+        ai_context_snapshot: { mode: "fallback", reason, rationale: `Fallback copy: ${reason}`, vars, threaded: !!root },
+      };
+    } else if (step.type !== "voice_note" && hasInstructions(body.text)) {
+      // [instructions] in the template: Claude writes those parts, the rest stays as written
+      draft = { body: "", subject: null, status: "pending_generation", ai_context_snapshot: { mode: "fill", vars } };
+    } else {
+      draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars, threaded: !!root } };
+    }
   } else {
     draft = { body: "", subject: null, status: "pending_generation", ai_context_snapshot: { mode: "ai", prompt: content.content.prompt } };
   }
@@ -514,8 +530,9 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         if (!draft?.body) throw new Error("no approved comment");
         const cfg = await stepConfig(db, e.campaign_id, task.payload.step_id, "comment_post");
         const { items } = await listLinkedinPosts(acc, lead.linkedin_provider_id!, 10);
-        // an AI comment was written about the newest post Claude saw; only post it there
-        const draftedAbout = cfg.content.mode === "ai" ? (lead.recent_posts?.items?.[0]?.url ?? null) : null;
+        // a comment Claude wrote (or filled in) is about the newest post it saw; only post it there
+        const byClaude = cfg.content.mode === "ai" || hasInstructions(cfg.content.template);
+        const draftedAbout = byClaude ? (lead.recent_posts?.items?.[0]?.url ?? null) : null;
         const post = postForComment(items as UnipilePost[], draftedAbout, now, cfg.max_age_days);
         if (!post?.social_id) {
           result.skipped = draftedAbout ? "post_changed" : "no_recent_post";

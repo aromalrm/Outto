@@ -4,6 +4,7 @@ import type { Limits } from "@/lib/limits";
 import { StepConfig, isContentStep, stepContent, type Step } from "@/lib/campaigns/steps";
 import type { Brief } from "@/lib/campaigns/brief";
 import { leadVars, renderTemplate } from "@/lib/campaigns/template";
+import { fillMatches, hasInstructions } from "@/lib/campaigns/fill";
 import { DEFAULT_WINDOW, inWindow, nextSlot, periodStarts, type SendingWindow } from "@/lib/campaigns/window";
 import { getLinkedinProfileFull, listLinkedinPosts } from "@/lib/unipile";
 import { capsFor, publicIdFromUrl, replySubject } from "@/lib/scheduler/pure";
@@ -153,7 +154,8 @@ export async function loadDraftContext(db: Db, draftId: string, opts: { now?: Da
   const step = seq[index];
   const content = step ? stepContent(step) : null;
   if (!step || !content || !isContentStep(step.type)) throw new DraftGenerationError("Step not found or has no message", false);
-  if (content.content.mode !== "ai") throw new DraftGenerationError("Step uses a template, not AI", false);
+  const filling = content.content.mode === "template" && hasInstructions(content.content.template);
+  if (content.content.mode !== "ai" && !filling) throw new DraftGenerationError("Step uses a template, not AI", false);
   const lead = leadRow as unknown as LeadRow | null;
   if (!lead) throw new DraftGenerationError("Lead not found", false);
 
@@ -162,6 +164,13 @@ export async function loadDraftContext(db: Db, draftId: string, opts: { now?: Da
     ? await db.from("sender_accounts").select("owner:users!sender_accounts_owner_user_id_fkey(full_name)").eq("id", senderId).single()
     : { data: null };
   const senderName = (owner?.owner as unknown as { full_name: string | null } | null)?.full_name ?? null;
+
+  let fill: string | null = null;
+  if (filling) {
+    const r = renderTemplate(content.content.template, leadVars(lead, { full_name: senderName }));
+    if (r.missing.length) throw new DraftGenerationError(`No value for ${r.missing.map((m) => `{{${m}}}`).join(", ")}`, false);
+    fill = r.text;
+  }
 
   const refresh = await refreshContext(db, lead, e.sender_id, now);
   if (refresh.state === "blocked" && opts.deferIfStale) {
@@ -195,7 +204,8 @@ export async function loadDraftContext(db: Db, draftId: string, opts: { now?: Da
     stepType: step.type as DraftContext["stepType"],
     stepNumber: index + 1,
     stepCount: seq.length,
-    instructions: content.content.prompt ?? "",
+    instructions: filling ? "" : (content.content.prompt ?? ""),
+    fill,
     brief: (campaign?.brief ?? {}) as Brief,
     campaignName: campaign?.name ?? "",
     sender: { name: senderName },
@@ -225,7 +235,18 @@ export async function loadDraftContext(db: Db, draftId: string, opts: { now?: Da
 /** Context for a builder preview: stored lead data only (no Unipile fetch), no earlier messages. */
 export async function previewContext(
   db: Db,
-  opts: { campaignId: string; leadId: string; stepType: DraftContext["stepType"]; instructions: string; stepNumber: number; stepCount: number; senderName: string | null; subject?: string },
+  opts: {
+    campaignId: string;
+    leadId: string;
+    stepType: DraftContext["stepType"];
+    instructions: string;
+    stepNumber: number;
+    stepCount: number;
+    senderName: string | null;
+    subject?: string;
+    /** a template with [instructions] to fill instead of writing from `instructions` */
+    template?: string;
+  },
 ): Promise<DraftContext> {
   const [{ data: campaign }, { data: leadRow }, { data: enr }] = await Promise.all([
     db.from("campaigns").select("name, brief").eq("id", opts.campaignId).single(),
@@ -234,9 +255,13 @@ export async function previewContext(
   ]);
   const lead = leadRow as unknown as LeadRow | null;
   if (!lead) throw new DraftGenerationError("Lead not found", false);
+  const vars = leadVars(lead, { full_name: opts.senderName });
+  const fill = opts.template ? renderTemplate(opts.template, vars) : null;
+  if (fill?.missing.length) throw new DraftGenerationError(`This lead has no value for ${fill.missing.map((m) => `{{${m}}}`).join(", ")}; they would get the fallback copy`, false);
   const subj = (opts.stepType === "email" || opts.stepType === "inmail") && opts.subject?.trim() ? renderTemplate(opts.subject, leadVars(lead, { full_name: opts.senderName })) : null;
   return {
     subjectFixed: subj && !subj.missing.length && subj.text.trim() ? subj.text.trim() : null,
+    fill: fill?.text ?? null,
     stepType: opts.stepType,
     stepNumber: opts.stepNumber,
     stepCount: opts.stepCount,
@@ -258,7 +283,16 @@ export async function writeDraft(ctx: DraftContext) {
   let out = await generateDraft(buildDraftPrompt(ctx));
   const subjectOf = (o: { subject: string | null }) => (ctx.stepType !== "email" && ctx.stepType !== "inmail" ? null : (ctx.subjectFixed ?? o.subject));
   let issues = checkDraft(ctx.stepType, out.body, subjectOf(out));
-  if (issues.some((i) => i.startsWith("Over"))) {
+  if (ctx.fill && !fillMatches(ctx.fill, out.body)) {
+    const kept = "Keep the template's own words exactly as written. Change only the [bracketed instructions], and fill every one.";
+    out = await generateDraft(
+      buildDraftPrompt({ ...ctx, feedback: { previous: out.body, instruction: ctx.feedback?.instruction ? `${ctx.feedback.instruction}\n${kept}` : kept } }),
+    );
+    if (!fillMatches(ctx.fill, out.body)) throw new DraftGenerationError("Claude changed the template's fixed wording", false);
+    issues = checkDraft(ctx.stepType, out.body, subjectOf(out));
+  }
+  // a fill keeps the person's own wording, so a long result goes to review rather than being rewritten
+  if (!ctx.fill && issues.some((i) => i.startsWith("Over"))) {
     const tooLong = `Too long: ${out.body.length} characters. Keep it under 280 characters.`;
     out = await generateDraft(
       buildDraftPrompt({
@@ -293,7 +327,7 @@ export async function generateStepDraft(
       status: "awaiting_review",
       error: null,
       ai_context_snapshot: {
-        mode: "ai",
+        mode: ctx.fill ? "fill" : "ai",
         prompt: ctx.instructions,
         rationale: out.rationale,
         issues: out.issues,
@@ -312,4 +346,64 @@ export async function generateStepDraft(
     .select("id")
     .maybeSingle();
   return { updated: !!data, ...out };
+}
+
+/**
+ * When Claude can't write a draft, puts the step's fallback copy up for review instead, so the lead
+ * still gets a message. Returns false when the step has no usable fallback (the draft then fails as before).
+ */
+export async function useFallback(db: Db, draftId: string, reason: string) {
+  const { data: d } = await db
+    .from("drafts")
+    .select("id, status, step_id, enrollment:enrollments(id, campaign_id, sender_id, email_sender_id, lead_id)")
+    .eq("id", draftId)
+    .single();
+  const e = d?.enrollment as unknown as { id: string; campaign_id: string; sender_id: string | null; email_sender_id: string | null; lead_id: string } | null;
+  if (!d || !e) return false;
+  const [{ data: stepRow }, { data: leadRow }] = await Promise.all([
+    db.from("campaign_steps").select("id, type, config").eq("id", d.step_id).single(),
+    db.from("leads").select(LEAD_COLS).eq("id", e.lead_id).single(),
+  ]);
+  const step = stepRow as unknown as Step | null;
+  const lead = leadRow as unknown as LeadRow | null;
+  const content = step ? stepContent(step) : null;
+  const fallback = content?.content.fallback?.trim();
+  if (!step || !lead || !fallback) return false;
+
+  const senderId = step.type === "email" ? e.email_sender_id : e.sender_id;
+  const { data: owner } = senderId
+    ? await db.from("sender_accounts").select("owner:users!sender_accounts_owner_user_id_fkey(full_name)").eq("id", senderId).single()
+    : { data: null };
+  const vars = leadVars(lead, { full_name: (owner?.owner as unknown as { full_name: string | null } | null)?.full_name ?? null });
+  const body = renderTemplate(fallback, vars);
+  if (body.missing.length) return false;
+
+  // the subject a template draft would get: the thread's when replying in it, else the step's
+  let subject: string | null = null;
+  let threaded = false;
+  if (step.type === "email" || step.type === "inmail") {
+    const root = step.type === "email" && !StepConfig.email.parse(step.config).new_thread ? await threadSubject(db, e.id) : null;
+    if (root) {
+      subject = replySubject(root);
+      threaded = true;
+    } else if (content?.subject?.trim()) {
+      const r = renderTemplate(content.subject, vars);
+      subject = r.missing.length ? null : r.text.trim() || null;
+    }
+  }
+  const { data } = await db
+    .from("drafts")
+    .update({
+      body: body.text,
+      subject,
+      status: "awaiting_review",
+      error: null,
+      generating_at: null,
+      ai_context_snapshot: { mode: "fallback", reason, rationale: `Fallback copy: ${reason}`, threaded, vars, issues: checkDraft(step.type, body.text, subject) },
+    })
+    .eq("id", draftId)
+    .in("status", ["pending_generation", "failed"])
+    .select("id")
+    .maybeSingle();
+  return !!data;
 }

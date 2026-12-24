@@ -3,6 +3,7 @@ import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/session";
 import { VOICE_BUCKET } from "@/lib/voice/storage";
 import { STEP_LABEL, stepContent, type Step, type StepType } from "@/lib/campaigns/steps";
+import { hasInstructions } from "@/lib/campaigns/fill";
 import type { LeadPost, LeadProfile } from "@/lib/ai/context";
 
 export type QueueFilter = "review" | "writing" | "failed";
@@ -14,7 +15,9 @@ export type QueueItem = {
   body: string;
   error: string | null;
   dueAt: string | null;
-  mode: "ai" | "template";
+  mode: "ai" | "template" | "fill" | "fallback";
+  /** Claude can write this step again (AI steps, and templates with [instructions]) */
+  canRewrite: boolean;
   rationale: string | null;
   issues: string[];
   /** email reply in an existing thread: the subject is the thread's and can't be edited */
@@ -123,7 +126,8 @@ export async function loadQueue(filter: QueueFilter, campaignId?: string) {
         body: r.body,
         error: r.error,
         dueAt: r.due_at,
-        mode: r.ai_context_snapshot?.mode === "template" ? "template" : "ai",
+        mode: (["template", "fill", "fallback"] as const).find((m) => m === r.ai_context_snapshot?.mode) ?? "ai",
+        canRewrite: !!content && step.type !== "voice_note" && (content.content.mode === "ai" || hasInstructions(content.content.template)),
         rationale: r.ai_context_snapshot?.rationale ?? null,
         issues: r.ai_context_snapshot?.issues ?? [],
         threaded: !!r.ai_context_snapshot?.threaded,

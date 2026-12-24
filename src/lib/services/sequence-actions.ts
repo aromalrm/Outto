@@ -64,6 +64,7 @@ export async function previewAiStep(input: {
   stepNumber: number;
   stepCount: number;
   subject?: string;
+  template?: string;
 }): Promise<{ ok: true; body: string; subject: string | null; rationale: string; issues: string[]; usedPosts: number; hasProfile: boolean } | { ok: false; error: string }> {
   const me = await requireUser();
   const v = z
@@ -75,6 +76,7 @@ export async function previewAiStep(input: {
       stepNumber: z.number().int().min(1).max(100),
       stepCount: z.number().int().min(1).max(100),
       subject: z.string().max(300).optional(),
+      template: z.string().max(5000).optional(),
     })
     .parse(input);
   if (!anthropicConfigured) return { ok: false, error: "Add ANTHROPIC_API_KEY to preview AI steps." };
@@ -86,4 +88,39 @@ export async function previewAiStep(input: {
   } catch (err) {
     return { ok: false, error: err instanceof DraftGenerationError ? err.message : "Claude could not write a preview. Try again." };
   }
+}
+
+export type SavedPrompt = { id: string; name: string; prompt: string; step_type: string | null; mine: boolean };
+
+/** The team's saved AI prompts: ones for this kind of step first, then the rest. */
+export async function listSavedPrompts(stepType?: string): Promise<SavedPrompt[]> {
+  const me = await requireUser();
+  const supabase = await createClient();
+  const { data } = await supabase.from("saved_prompts").select("id, name, prompt, step_type, created_by").order("name").limit(200);
+  return (data ?? [])
+    .map((p) => ({ id: p.id, name: p.name, prompt: p.prompt, step_type: p.step_type, mine: p.created_by === me.id }))
+    .sort((a, b) => Number(b.step_type === stepType) - Number(a.step_type === stepType));
+}
+
+export async function savePrompt(input: { name: string; prompt: string; stepType?: string }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  await requireUser();
+  const v = z.object({ name: z.string().trim().min(1).max(80), prompt: z.string().trim().min(1).max(2000), stepType: z.enum(STEP_TYPES).optional() }).safeParse(input);
+  if (!v.success) return { ok: false, error: "Give the prompt a name (up to 80 characters) and some instructions." };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("saved_prompts")
+    .insert({ name: v.data.name, prompt: v.data.prompt, step_type: v.data.stepType ?? null })
+    .select("id")
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, id: data.id };
+}
+
+export async function deletePrompt(input: { id: string }): Promise<{ ok: boolean; error?: string }> {
+  await requireUser();
+  if (!z.uuid().safeParse(input.id).success) return { ok: false, error: "Invalid prompt" };
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("saved_prompts").delete().eq("id", input.id).select("id");
+  if (error) return { ok: false, error: error.message };
+  return data?.length ? { ok: true } : { ok: false, error: "Only the person who saved it, or an admin, can delete it." };
 }

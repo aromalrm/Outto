@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseTemplate } from "./template";
+import { hasInstructions } from "./fill";
 
 export const STEP_TYPES = [
   "view_profile",
@@ -70,6 +71,8 @@ const Content = z.object({
   mode: z.enum(["template", "ai"]),
   template: z.string().max(5000).default(""),
   prompt: z.string().max(2000).default(""),
+  /** Plain template sent for review instead when Claude can't write the message or a {{variable}} is blank. */
+  fallback: z.string().max(5000).default(""),
 });
 export type Content = z.infer<typeof Content>;
 
@@ -122,8 +125,8 @@ export const CONDITION_LABEL: Record<Condition, string> = {
 
 export const FIELD_OP_LABEL: Record<FieldOp, string> = { is_set: "is filled in", not_set: "is empty", equals: "equals", contains: "contains" };
 
-const aiContent = (prompt: string): Content => ({ mode: "ai", template: "", prompt });
-const hiContent = (): Content => ({ mode: "template", template: "Hi {{first_name|there}},\n\n", prompt: "" });
+const aiContent = (prompt: string): Content => ({ mode: "ai", template: "", prompt, fallback: "" });
+const hiContent = (): Content => ({ mode: "template", template: "Hi {{first_name|there}},\n\n", prompt: "", fallback: "" });
 
 export function defaultConfig(type: StepType): Record<string, unknown> {
   const defaults: Record<StepType, unknown> = {
@@ -148,7 +151,7 @@ export function defaultConfig(type: StepType): Record<string, unknown> {
 
 /** Content a step sends, if any. Invites only have content when a note is set. */
 export function stepContent(step: Step): { subject?: string; content: Content } | null {
-  if (step.type === "voice_note") return { content: { mode: "template", template: (step.config as { notes?: string }).notes ?? "", prompt: "" } };
+  if (step.type === "voice_note") return { content: { mode: "template", template: (step.config as { notes?: string }).notes ?? "", prompt: "", fallback: "" } };
   if (step.type === "message" || step.type === "comment_post") return { content: (step.config as { content: Content }).content };
   if (step.type === "email" || step.type === "inmail") {
     const c = step.config as { subject: string; content: Content };
@@ -210,14 +213,29 @@ export function validateSequence(steps: Step[], senders: { linkedin: boolean; em
     }
     if (s.type === "add_tag" && !String((s.config as { tag?: string }).tag ?? "").trim()) issues.push({ level: "error", step: n, message: "Name the tag." });
 
-    const c = stepContent(s);
+    const c = s.type === "voice_note" ? null : stepContent(s);
+    if (s.type === "voice_note") {
+      const { unknown } = parseTemplate(String((s.config as { notes?: string }).notes ?? ""));
+      if (unknown.length) issues.push({ level: "error", step: n, message: `Unknown variable: ${unknown.map((u) => `{{${u}}}`).join(", ")}` });
+    }
     if (c) {
+      const fallback = c.content.fallback ?? "";
+      if (fallback.trim()) {
+        const { unknown } = parseTemplate(fallback);
+        if (unknown.length) issues.push({ level: "error", step: n, message: `Unknown variable in the fallback: ${unknown.map((u) => `{{${u}}}`).join(", ")}` });
+        if (hasInstructions(fallback)) issues.push({ level: "error", step: n, message: "The fallback is sent as written, so it can't have [instructions]." });
+        if (s.type === "invite" && fallback.length > INVITE_NOTE_MAX) issues.push({ level: "error", step: n, message: `The fallback is over ${INVITE_NOTE_MAX} characters.` });
+      }
       if (c.content.mode === "template") {
         const text = [c.subject ?? "", c.content.template].join("\n");
         const { unknown } = parseTemplate(text);
         if (unknown.length) issues.push({ level: "error", step: n, message: `Unknown variable: ${unknown.map((u) => `{{${u}}}`).join(", ")}` });
         if (!c.content.template.trim()) issues.push({ level: "error", step: n, message: "Write the message." });
-        if (s.type === "invite" && c.content.template.length > INVITE_NOTE_MAX) {
+        const filled = hasInstructions(c.content.template);
+        if (filled && !fallback.trim()) {
+          issues.push({ level: "warning", step: n, message: "Claude fills the [instructions]. Add a fallback so the lead still gets a message if it can't." });
+        }
+        if (s.type === "invite" && !filled && c.content.template.length > INVITE_NOTE_MAX) {
           issues.push({ level: "error", step: n, message: `Invite notes are limited to ${INVITE_NOTE_MAX} characters.` });
         }
         if (s.type === "comment_post" && c.content.template.length > COMMENT_MAX) {

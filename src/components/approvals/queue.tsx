@@ -180,7 +180,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
       else if (k === "e") {
         e.preventDefault();
         bodyRef.current?.focus();
-      } else if (k === "r" && item?.mode === "ai" && item.status === "awaiting_review") {
+      } else if (k === "r" && item?.canRewrite && item.status === "awaiting_review") {
         e.preventDefault();
         setRewriting(true);
         setTimeout(() => instructionRef.current?.focus(), 0);
@@ -310,6 +310,8 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
               <Badge tone="outline">{item.campaign.name}</Badge>
             </Link>
             {item.mode === "template" && <Badge tone="muted">Template</Badge>}
+            {item.mode === "fill" && <Badge tone="muted">Template + AI</Badge>}
+            {item.mode === "fallback" && <Badge tone="solid">Fallback copy</Badge>}
             {due && <span className="text-muted">{due}</span>}
           </div>
           {item.instructions && <p className="mt-2 text-[13px] text-muted">Step instructions: {item.instructions}</p>}
@@ -379,7 +381,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
                 <Button onClick={approve} disabled={pending || !!liveIssues.length || (!!item.voice && !item.voice.audioUrl)}>
                   {item.voice ? "Approve and send" : "Approve"}
                 </Button>
-                {item.mode === "ai" && !rewriting && (
+                {item.canRewrite && !rewriting && (
                   <Button
                     variant="secondary"
                     onClick={() => {
