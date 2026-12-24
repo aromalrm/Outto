@@ -3,7 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import { isAppHost } from "@/lib/brand/host";
 
 // API and MCP requests carry their own key, checked in the route
-const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks", "/api/cron", "/api/v1", "/api/mcp"];
+const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks", "/api/cron", "/api/v1", "/api/mcp", "/api/oauth", "/.well-known"];
 
 function isPublic(pathname: string) {
   return PUBLIC.some((p) => (p === "/" ? pathname === "/" : pathname === p || pathname.startsWith(p + "/")));
@@ -44,7 +44,8 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (!user && !isPublic(pathname)) {
     const to = new URL("/sign-in", request.url);
-    to.searchParams.set("next", pathname);
+    // keep the query: the OAuth consent screen needs it after sign-in
+    to.searchParams.set("next", pathname + request.nextUrl.search);
     return NextResponse.redirect(to);
   }
   if (user && pathname === "/sign-in") {

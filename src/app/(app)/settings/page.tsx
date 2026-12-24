@@ -13,7 +13,8 @@ import { billingConfigured, env, vercelDomainsConfigured } from "@/lib/env";
 import { InboxWebhooks } from "./inbox-webhooks";
 import { HubspotPanel } from "./hubspot-panel";
 import { loadHubspotPanel } from "@/lib/services/hubspot";
-import { listApiKeys } from "@/lib/services/api-keys";
+import { listApiKeys, listConnectedApps } from "@/lib/services/api-keys";
+import { ConnectedApps } from "./connected-apps";
 import { ApiKeys } from "./api-keys";
 import { listClaySubroutines, recentClayRuns } from "@/lib/services/clay";
 import { ClayPanel } from "./clay-panel";
@@ -24,7 +25,7 @@ export const metadata = { title: "Settings" };
 export default async function SettingsPage() {
   const [me, ws] = await Promise.all([requireUser(), requireWorkspace()]);
   const supabase = await createClient();
-  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }, { data: domains }, { data: hooks }, { data: deliveries }] = await Promise.all([
+  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }, { data: domains }, { data: hooks }, { data: deliveries }, apps] = await Promise.all([
     supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
     me.role === "admin"
       ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
@@ -44,6 +45,7 @@ export default async function SettingsPage() {
     me.role === "admin"
       ? supabase.from("webhook_deliveries").select("id, endpoint_id, event_type, status, attempts, last_status, last_error, created_at").order("created_at", { ascending: false }).limit(200)
       : Promise.resolve({ data: [] as DeliveryRow[] }),
+    listConnectedApps(),
   ]);
 
   return (
@@ -173,6 +175,7 @@ export default async function SettingsPage() {
       <section className="mt-12 pb-10">
         <h2 className="display text-[22px]">API keys</h2>
         <ApiKeys keys={apiKeys} base={env.appUrl.replace(/\/$/, "")} />
+        <ConnectedApps apps={apps} mcpUrl={`${env.appUrl.replace(/\/$/, "")}/api/mcp`} />
       </section>
     </div>
   );

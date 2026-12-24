@@ -17,3 +17,11 @@ export async function listApiKeys(meId: string): Promise<ApiKeyRow[]> {
     return { id: k.id, name: k.name, prefix: k.prefix, created_at: k.created_at, last_used_at: k.last_used_at, owner: u?.full_name ?? u?.email ?? null, mine: k.user_id === meId };
   });
 }
+
+export type ConnectedApp = { id: string; client_name: string | null; client_uri: string | null; workspace_name: string; created_at: string; last_used_at: string | null };
+
+/** MCP clients this person connected with OAuth. */
+export async function listConnectedApps(): Promise<ConnectedApp[]> {
+  const { data } = await (await createClient()).rpc("my_oauth_apps");
+  return (data ?? []) as ConnectedApp[];
+}
