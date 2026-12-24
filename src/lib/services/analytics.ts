@@ -1,7 +1,9 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { effectiveDaily, mergeLimits, type Action, type Limits } from "@/lib/limits";
-import type { Period, StepRow } from "@/lib/analytics/rates";
+import { worstStep, type Period, type StepRow } from "@/lib/analytics/rates";
+import { EMPTY_FUNNEL, senderHealth, whatToFix, type Funnel, type Health } from "@/lib/analytics/insights";
+import { STEP_LABEL, type StepType } from "@/lib/campaigns/steps";
 import { TASK_ACTION } from "@/lib/scheduler/pure";
 
 type Num = number | string | null;
@@ -20,6 +22,8 @@ export type CampaignStats = {
   replied: number;
   interested: number;
   meetings: number;
+  /** people first contacted in the period, and how far they got */
+  funnel: Funnel;
 };
 
 export type SenderStats = {
@@ -31,21 +35,39 @@ export type SenderStats = {
   actions: { action: Action; today: number; cap: number; period: number }[];
   invites: number;
   accepted: number;
+  /** people first contacted in the period, and how far they got */
+  funnel: Funnel;
+  health: Health;
+  failed: number;
+  waitingReview: number;
+  staleReview: number;
 };
+
+const funnelOf = (r: Record<string, Num> | undefined): Funnel =>
+  r
+    ? { contacted: n(r.contacted), invited: n(r.invited), accepted: n(r.accepted), replied: n(r.replied), interested: n(r.interested), booked: n(r.booked) }
+    : { ...EMPTY_FUNNEL };
 
 export async function loadAnalytics(days: Period, campaignId?: string) {
   const supabase = await createClient();
-  const [activity, campaigns, usage, senders] = await Promise.all([
+  const [activity, campaigns, usage, senders, cohort, health] = await Promise.all([
     supabase.rpc("analytics_activity", { p_days: days }),
     supabase.rpc("analytics_campaigns"),
     supabase.rpc("analytics_sender_usage", { p_days: days }),
     supabase
       .from("sender_accounts")
-      .select("id, display_name, handle, channel, status, limits, warmup_started_at, owner:users!sender_accounts_owner_user_id_fkey(full_name)")
+      .select(
+        "id, display_name, handle, channel, status, status_detail, invite_paused_until, limits, warmup_started_at, owner:users!sender_accounts_owner_user_id_fkey(full_name)",
+      )
       .neq("status", "disconnected")
       .order("created_at"),
+    supabase.rpc("analytics_cohort", { p_days: days }),
+    supabase.rpc("analytics_sender_health", { p_days: days }),
   ]);
-  for (const r of [activity, campaigns, usage, senders]) if (r.error) throw new Error(r.error.message);
+  for (const r of [activity, campaigns, usage, senders, cohort, health]) if (r.error) throw new Error(r.error.message);
+  const groups = (cohort.data ?? []) as (Record<string, Num> & { kind: string; key: string | null })[];
+  const cohortOf = (kind: string, key: string | null) => funnelOf(groups.find((g) => g.kind === kind && (key === null || g.key === key)));
+  const healthRows = (health.data ?? []) as { sender_id: string; done: Num; failed: Num; last_error: string | null; waiting_review: Num; stale_review: Num }[];
 
   const totals = Object.fromEntries(((activity.data ?? []) as { metric: string; n: Num }[]).map((r) => [r.metric, n(r.n)])) as Record<
     "sent" | "replies" | "interested" | "meetings",
@@ -65,6 +87,7 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
     replied: n(c.replied),
     interested: n(c.interested),
     meetings: n(c.meetings),
+    funnel: cohortOf("campaign", String(c.campaign_id)),
   }));
 
   const use = (usage.data ?? []) as { sender_id: string; action: string; today: Num; period: Num; accepted: Num }[];
@@ -80,6 +103,8 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
     });
     const inv = mine.find((m) => m.action === "invite");
     const owner = (s.owner as unknown as { full_name: string | null } | null)?.full_name ?? null;
+    const funnel = cohortOf("sender", s.id);
+    const h = healthRows.find((r) => r.sender_id === s.id);
     return {
       id: s.id,
       name: s.display_name ?? s.handle ?? "Sender",
@@ -89,6 +114,25 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
       actions,
       invites: n(inv?.period ?? 0),
       accepted: n(inv?.accepted ?? 0),
+      funnel,
+      failed: n(h?.failed ?? 0),
+      waitingReview: n(h?.waiting_review ?? 0),
+      health: senderHealth(
+        {
+          channel,
+          status: s.status,
+          statusDetail: s.status_detail,
+          invitePausedUntil: s.invite_paused_until,
+          warmupStartedAt: s.warmup_started_at,
+          invited: funnel.invited,
+          accepted: funnel.accepted,
+          done: n(h?.done ?? 0),
+          failed: n(h?.failed ?? 0),
+          lastError: h?.last_error ?? null,
+        },
+        now,
+      ),
+      staleReview: n(h?.stale_review ?? 0),
     };
   });
 
@@ -107,5 +151,24 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
       dropped_here: n(r.dropped_here),
     }));
   }
-  return { totals, campaigns: camps, senders: sendersOut, selected, steps };
+  const total = cohortOf("total", null);
+  const worst = selected ? worstStep(steps) : null;
+  const fixes = whatToFix({
+    days,
+    total,
+    campaigns: camps.map((c) => ({ id: c.id, name: c.name, status: c.status, funnel: c.funnel })),
+    senders: sendersOut.map((s) => ({ id: s.id, name: s.name, health: s.health, staleReview: s.staleReview })),
+    worstStep:
+      selected && worst
+        ? {
+            campaignId: selected.id,
+            campaignName: selected.name,
+            step: worst.step_index + 1,
+            label: STEP_LABEL[worst.type as StepType] ?? worst.type,
+            dropped: worst.dropped_here,
+            reached: worst.reached,
+          }
+        : null,
+  });
+  return { totals, funnel: total, campaigns: camps, senders: sendersOut, selected, steps, fixes };
 }

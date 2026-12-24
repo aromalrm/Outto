@@ -7,7 +7,9 @@ import { ACTION_LABEL } from "@/lib/limits";
 import { STEP_LABEL, type StepType } from "@/lib/campaigns/steps";
 import { compact, pct, PERIODS, rate, worstStep, type Period } from "@/lib/analytics/rates";
 import type { loadAnalytics } from "@/lib/services/analytics";
+import { funnelSteps, MIN_CONTACTED, MIN_INVITES, rankBy, type Health } from "@/lib/analytics/insights";
 import { CampaignPicker } from "./campaign-picker";
+import { ClaudePlan } from "./claude-plan";
 
 type Analytics = Awaited<ReturnType<typeof loadAnalytics>>;
 
@@ -36,7 +38,11 @@ function RateCell({ part, whole, of }: { part: number; whole: number; of: string
   );
 }
 
-export function AnalyticsView({ days, totals, campaigns, senders, selected, steps }: { days: Period } & Analytics) {
+function HealthBadge({ h }: { h: Health }) {
+  return <Badge tone={h.level === "risk" ? "solid" : h.level === "watch" ? "outline" : "muted"}>{h.label}</Badge>;
+}
+
+export function AnalyticsView({ days, totals, funnel, campaigns, senders, selected, steps, fixes, claude }: { days: Period; claude: boolean } & Analytics) {
   const tiles = [
     ["Sent", totals.sent, "invites, messages and emails"],
     ["Replies", totals.replies, "from campaign leads"],
@@ -79,12 +85,116 @@ export function AnalyticsView({ days, totals, campaigns, senders, selected, step
         ))}
       </section>
 
+      <section className="mt-10" aria-labelledby="fix-h">
+        <h2 id="fix-h" className="text-[15px] font-medium">
+          What to fix
+        </h2>
+        <p className="mt-0.5 text-[13px] text-muted">From the last {days} days: accounts first, then campaigns whose numbers are clearly off. Small numbers aren&apos;t judged.</p>
+        {fixes.length === 0 ? (
+          <p className="mt-3 bg-fill p-4 text-[13px] text-muted">Nothing stands out. Numbers under 30 invites or 30 people contacted aren&apos;t judged yet.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-line border border-line">
+            {fixes.map((f) => (
+              <li key={f.title} className="flex items-start justify-between gap-4 p-4 text-[13px]">
+                <div>
+                  <div className={cn("font-medium", f.severity === 1 && "underline decoration-ink decoration-2 underline-offset-4")}>{f.title}</div>
+                  <div className="mt-1 text-muted">{f.detail}</div>
+                </div>
+                {f.href && (
+                  <Link href={f.href} className="shrink-0 text-[12px] hover:underline">
+                    Open
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <ClaudePlan days={days} campaignId={selected?.id} available={claude} />
+      </section>
+
+      <section className="mt-10" aria-labelledby="funnel-h">
+        <h2 id="funnel-h" className="text-[15px] font-medium">
+          Funnel
+        </h2>
+        <p className="mt-0.5 text-[13px] text-muted">People first contacted in the last {days} days, and how far they have got since. Each rate is of the step before it.</p>
+        <div className="mt-3 grid grid-cols-2 gap-px border border-line bg-line md:grid-cols-5">
+          {funnelSteps(funnel).map((st) => (
+            <div key={st.key} className="bg-paper p-4">
+              <div className="text-[13px] text-muted">{st.label}</div>
+              <div className="mt-2 font-mono text-[24px] leading-none">{compact(st.n)}</div>
+              <div className="mt-2 text-[12px] text-muted">{st.rate === null ? (st.key === "contacted" ? "people" : "–") : `${pct(st.rate)} ${st.of}`}</div>
+              {st.rate !== null && <Meter value={st.rate} label={`${pct(st.rate)} ${st.of}`} />}
+            </div>
+          ))}
+        </div>
+      </section>
+
       {campaigns.length === 0 ? (
         <EmptyState title="Nothing to measure yet" body="Numbers show up here once a campaign has people in it.">
           <ButtonLink href="/campaigns">Go to campaigns</ButtonLink>
         </EmptyState>
       ) : (
         <>
+          <section className="mt-10" aria-labelledby="board-h">
+            <h2 id="board-h" className="text-[15px] font-medium">
+              Leaderboard
+            </h2>
+            <p className="mt-0.5 text-[13px] text-muted">
+              Campaigns and accounts by reply rate, for people first contacted in the last {days} days. Under {MIN_CONTACTED} people contacted they rank last.
+            </p>
+            <div className="mt-3 grid gap-4 lg:grid-cols-2">
+              {(
+                [
+                  ["Campaign", rankBy(campaigns.filter((c) => c.funnel.contacted > 0), (c) => c.funnel.replied, (c) => c.funnel.contacted, MIN_CONTACTED).map((c) => ({ id: c.id, name: c.name, href: `/campaigns/${c.id}`, f: c.funnel, health: null as Health | null }))],
+                  ["Account", rankBy(senders.filter((s) => s.funnel.contacted > 0), (s) => s.funnel.replied, (s) => s.funnel.contacted, MIN_CONTACTED).map((s) => ({ id: s.id, name: s.name, href: "/senders", f: s.funnel, health: s.health }))],
+                ] as const
+              ).map(([title, rows]) => (
+                <div key={title} className="overflow-x-auto border border-line">
+                  <table className="w-full min-w-[480px] text-[13px]">
+                    <thead className="bg-fill text-left text-[12px] text-muted">
+                      <tr>
+                        <th className="px-3 py-2 font-normal">{title}</th>
+                        <th className="px-3 py-2 text-right font-normal">Contacted</th>
+                        <th className="px-3 py-2 text-right font-normal">Accepted</th>
+                        <th className="px-3 py-2 text-right font-normal">Replied</th>
+                        <th className="px-3 py-2 text-right font-normal">Interested</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line tabular-nums">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-3 py-3 text-muted">
+                            No one contacted in this period.
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map((r, i) => (
+                          <tr key={r.id}>
+                            <td className="px-3 py-2.5">
+                              <span className="mr-2 text-muted">{i + 1}</span>
+                              <Link href={r.href} className="hover:underline">
+                                {r.name}
+                              </Link>
+                              {r.health && r.health.level !== "healthy" && (
+                                <span className="ml-2">
+                                  <HealthBadge h={r.health} />
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">{r.f.contacted}</td>
+                            <td className={cn("px-3 py-2.5 text-right", r.f.invited < MIN_INVITES && "text-muted")}>{r.f.invited ? pct(rate(r.f.accepted, r.f.invited)) : "–"}</td>
+                            <td className={cn("px-3 py-2.5 text-right", r.f.contacted < MIN_CONTACTED && "text-muted")}>{pct(rate(r.f.replied, r.f.contacted))}</td>
+                            <td className="px-3 py-2.5 text-right">{r.f.interested}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          </section>
+
           <section className="mt-10">
             <h2 className="text-[15px] font-medium">Campaigns</h2>
             <p className="mt-0.5 text-[13px] text-muted">All time. Rates are of people contacted, except accepted, which is of invites sent.</p>
@@ -207,9 +317,16 @@ export function AnalyticsView({ days, totals, campaigns, senders, selected, step
                   </div>
                   <div className="flex gap-1.5">
                     <Badge tone="outline">{s.channel === "linkedin" ? "LinkedIn" : "Email"}</Badge>
-                    {s.status !== "ok" && <Badge tone="muted">{s.status.replace("_", " ")}</Badge>}
+                    <HealthBadge h={s.health} />
                   </div>
                 </div>
+                {s.health.notes.length > 0 && (
+                  <ul className="mt-3 space-y-1 text-[12px] text-muted">
+                    {s.health.notes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                )}
                 <dl className="mt-4 space-y-3 text-[13px] tabular-nums">
                   {s.actions.map((a) => (
                     <div key={a.action}>
@@ -226,6 +343,13 @@ export function AnalyticsView({ days, totals, campaigns, senders, selected, step
                 {s.channel === "linkedin" && (
                   <div className="mt-4 text-[12px] text-muted">
                     Invites accepted: {pct(rate(s.accepted, s.invites))} ({s.accepted}/{s.invites}, last {days} days)
+                  </div>
+                )}
+                {(s.failed > 0 || s.waitingReview > 0) && (
+                  <div className="mt-1 text-[12px] text-muted">
+                    {s.failed > 0 && `${s.failed} failed send${s.failed === 1 ? "" : "s"} in ${days}d`}
+                    {s.failed > 0 && s.waitingReview > 0 && " · "}
+                    {s.waitingReview > 0 && `${s.waitingReview} draft${s.waitingReview === 1 ? "" : "s"} waiting for review`}
                   </div>
                 )}
               </div>

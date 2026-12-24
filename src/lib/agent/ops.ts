@@ -423,7 +423,8 @@ export const OPS: Op[] = [
   op({
     name: "get_analytics",
     title: "Analytics",
-    description: "Team totals for the period, conversion per campaign, step drop-off for one campaign, and sender usage against limits.",
+    description:
+      "Team totals for the period; the funnel for people first contacted in it (team, per campaign, per account); account health; what to fix first; conversion per campaign; step drop-off for one campaign; and sender usage against limits.",
     method: "GET",
     path: "/analytics",
     input: z.object({ days: z.coerce.number().pipe(z.union(PERIODS.map((p) => z.literal(p)))).optional().describe("7, 30 or 90"), campaign_id: id.optional() }),
