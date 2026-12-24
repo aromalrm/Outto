@@ -22,6 +22,8 @@ import { setBooked, setHandled, setSentiment, writeReply } from "@/lib/services/
 import { checkHubspot, enrichWithApollo } from "@/lib/services/enrich-actions";
 import { listClaySubroutines } from "@/lib/services/clay";
 import { runClaySubroutine } from "@/lib/services/clay-actions";
+import { createWebhook, deleteWebhook, pauseWebhook, resendDelivery, testWebhook, updateWebhook } from "@/lib/services/webhook-actions";
+import { WEBHOOK_EVENTS, WEBHOOK_EVENT_NAMES } from "@/lib/webhooks/events";
 
 /**
  * Everything an agent can do, defined once: the REST API (/api/v1) and the MCP server (/api/mcp)
@@ -542,6 +544,109 @@ export const OPS: Op[] = [
     input: z.object({ conversation_id: id, booked: z.boolean() }),
     readOnly: false,
     run: async (i) => check(await setBooked({ conversationId: i.conversation_id, booked: i.booked })),
+  }),
+  op({
+    name: "list_webhook_events",
+    title: "List webhook events",
+    description: "The events a webhook endpoint can subscribe to.",
+    method: "GET",
+    path: "/webhooks/events",
+    input: z.object({}),
+    readOnly: true,
+    run: async () => WEBHOOK_EVENTS,
+  }),
+  op({
+    name: "list_webhooks",
+    title: "List webhook endpoints",
+    description: "The workspace's webhook endpoints: URL, events, and whether each is on, paused or not yet enabled.",
+    method: "GET",
+    path: "/webhooks",
+    input: z.object({}),
+    readOnly: true,
+    run: async () => {
+      const { data } = await (await createClient()).from("webhook_endpoints").select("id, url, description, events, status, status_detail, last_success_at, created_at").order("created_at");
+      return data ?? [];
+    },
+  }),
+  op({
+    name: "create_webhook",
+    title: "Add a webhook endpoint",
+    description:
+      "Adds an https endpoint for the given events and returns its signing secret (shown once). It starts off: call test_webhook to send a signed ping and turn it on. Admins only.",
+    method: "POST",
+    path: "/webhooks",
+    input: z.object({ url: z.url(), events: z.array(z.enum(WEBHOOK_EVENT_NAMES)).min(1), description: z.string().max(200).optional() }),
+    readOnly: false,
+    run: async (i) => check(await createWebhook(i)),
+  }),
+  op({
+    name: "update_webhook",
+    title: "Change a webhook endpoint",
+    description: "Replaces an endpoint's URL, events and description. A changed URL must be tested again before it gets events. Admins only.",
+    method: "POST",
+    path: "/webhooks/{webhook_id}",
+    input: z.object({ webhook_id: id, url: z.url(), events: z.array(z.enum(WEBHOOK_EVENT_NAMES)).min(1), description: z.string().max(200).optional() }),
+    readOnly: false,
+    run: async (i) => check(await updateWebhook(i.webhook_id, i)),
+  }),
+  op({
+    name: "test_webhook",
+    title: "Test and enable a webhook",
+    description: "Sends a signed ping to the endpoint. On a 2xx answer the endpoint is turned on. Admins only.",
+    method: "POST",
+    path: "/webhooks/{webhook_id}/test",
+    input: z.object({ webhook_id: id }),
+    readOnly: false,
+    run: async (i) => check(await testWebhook(i.webhook_id)),
+  }),
+  op({
+    name: "pause_webhook",
+    title: "Pause or resume a webhook",
+    description: "paused: true stops deliveries (they queue up); false resumes and sends what queued. Admins only.",
+    method: "POST",
+    path: "/webhooks/{webhook_id}/pause",
+    input: z.object({ webhook_id: id, paused: z.boolean() }),
+    readOnly: false,
+    run: async (i) => check(await pauseWebhook(i.webhook_id, i.paused)),
+  }),
+  op({
+    name: "delete_webhook",
+    title: "Delete a webhook endpoint",
+    description: "Deletes the endpoint and its delivery log. Admins only.",
+    method: "POST",
+    path: "/webhooks/{webhook_id}/delete",
+    input: z.object({ webhook_id: id }),
+    readOnly: false,
+    run: async (i) => check(await deleteWebhook(i.webhook_id)),
+  }),
+  op({
+    name: "list_webhook_deliveries",
+    title: "List webhook deliveries",
+    description: "Recent deliveries to one endpoint, newest first, with attempts, status code and last error.",
+    method: "GET",
+    path: "/webhooks/{webhook_id}/deliveries",
+    input: z.object({ webhook_id: id, page }),
+    readOnly: true,
+    run: async (i) => {
+      const from = ((i.page ?? 1) - 1) * 50;
+      const { data } = await (await createClient())
+        .from("webhook_deliveries")
+        .select("id, event_type, status, attempts, last_status, last_error, next_attempt_at, created_at, delivered_at")
+        .eq("endpoint_id", i.webhook_id)
+        .order("created_at", { ascending: false })
+        .range(from, from + 49);
+      return data ?? [];
+    },
+  }),
+  op({
+    name: "resend_webhook_delivery",
+    title: "Send a delivery again",
+    description: "Queues a delivered or failed delivery to be sent again with the same payload. Admins only.",
+    method: "POST",
+    path: "/webhooks/deliveries/{delivery_id}/resend",
+    input: z.object({ delivery_id: id }),
+    readOnly: false,
+    run: async (i) => check(await resendDelivery(i.delivery_id)),
   }),
 ];
 

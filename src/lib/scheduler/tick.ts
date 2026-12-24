@@ -153,7 +153,7 @@ async function syncConnections(db: Db, now: Date, report: TickReport) {
   for (const s of senders ?? []) {
     const { data: waiting } = await db
       .from("enrollments")
-      .select("id, status, lead:leads(linkedin_provider_id, linkedin_url)")
+      .select("id, status, campaign_id, lead_id, lead:leads(linkedin_provider_id, linkedin_url)")
       .eq("sender_id", s.id)
       .in("status", ["active", "waiting"])
       .is("connected_at", null)
@@ -181,6 +181,7 @@ async function syncConnections(db: Db, now: Date, report: TickReport) {
             .from("enrollments")
             .update({ connected_at: now.toISOString(), ...(e.status === "active" ? { next_run_at: now.toISOString() } : {}) })
             .eq("id", e.id);
+          await db.from("events").insert({ type: "connection.accepted", lead_id: e.lead_id, campaign_id: e.campaign_id, sender_id: s.id, payload: { enrollment_id: e.id } });
           report.connections++;
         }
       }

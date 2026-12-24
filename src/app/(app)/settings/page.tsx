@@ -17,13 +17,14 @@ import { listApiKeys } from "@/lib/services/api-keys";
 import { ApiKeys } from "./api-keys";
 import { listClaySubroutines, recentClayRuns } from "@/lib/services/clay";
 import { ClayPanel } from "./clay-panel";
+import { WebhooksPanel, type DeliveryRow, type EndpointRow } from "./webhooks-panel";
 
 export const metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
   const [me, ws] = await Promise.all([requireUser(), requireWorkspace()]);
   const supabase = await createClient();
-  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }, { data: domains }] = await Promise.all([
+  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }, { data: domains }, { data: hooks }, { data: deliveries }] = await Promise.all([
     supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
     me.role === "admin"
       ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
@@ -39,6 +40,10 @@ export default async function SettingsPage() {
     me.role === "admin" ? supabase.from("workspace_members").select("user_id, workspace_id") : Promise.resolve({ data: [] as { user_id: string; workspace_id: string }[] }),
     supabase.rpc("seat_usage"),
     me.role === "admin" ? supabase.from("custom_domains").select("hostname, status, dns, detail").order("created_at") : Promise.resolve({ data: [] as DomainRow[] }),
+    supabase.from("webhook_endpoints").select("id, url, description, events, status, status_detail, last_success_at").order("created_at"),
+    me.role === "admin"
+      ? supabase.from("webhook_deliveries").select("id, endpoint_id, event_type, status, attempts, last_status, last_error, created_at").order("created_at", { ascending: false }).limit(200)
+      : Promise.resolve({ data: [] as DeliveryRow[] }),
   ]);
 
   return (
@@ -158,6 +163,11 @@ export default async function SettingsPage() {
             </div>
           </div>
         </div>
+      </section>
+
+      <section id="webhooks" className="mt-12 scroll-mt-8">
+        <h2 className="display text-[22px]">Webhooks</h2>
+        <WebhooksPanel endpoints={(hooks ?? []) as EndpointRow[]} deliveries={(deliveries ?? []) as DeliveryRow[]} isAdmin={me.role === "admin"} />
       </section>
 
       <section className="mt-12 pb-10">
