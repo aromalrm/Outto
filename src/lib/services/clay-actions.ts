@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireUser } from "@/lib/session";
-import { createAdminClient } from "@/lib/supabase/server";
+import { requireUser, workspaceId } from "@/lib/session";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
 import { ClayError, MAX_CLAY_LEADS, runClay } from "@/lib/clay/run";
 import { isClayWebhookUrl } from "@/lib/clay/map";
@@ -38,6 +38,7 @@ export async function saveClaySubroutine(input: z.input<typeof SaveIn>): Promise
     p_url: url,
     p_token: url ? v.data.auth_token || null : null,
     p_user: me.id,
+    p_workspace: await workspaceId(),
   });
   if (error) return { ok: false, error: error.message };
   revalidatePath("/settings");
@@ -51,6 +52,9 @@ export async function deleteClaySubroutine(input: { id: string }): Promise<Resul
   const missing = notReady();
   if (missing) return { ok: false, error: missing };
   if (!z.uuid().safeParse(input.id).success) return { ok: false, error: "Invalid subroutine" };
+  // only one of this workspace's subroutines
+  const { data: own } = await (await createClient()).from("clay_subroutines").select("id").eq("id", input.id).maybeSingle();
+  if (!own) return { ok: false, error: "That Clay subroutine doesn't exist." };
   const { error } = await createAdminClient().rpc("clay_delete_subroutine", { p_id: input.id });
   if (error) return { ok: false, error: error.message };
   revalidatePath("/settings");
@@ -66,7 +70,7 @@ export async function runClaySubroutine(input: { subroutineId: string; leadIds: 
   const v = z.object({ subroutineId: z.uuid(), leadIds: z.array(z.uuid()).min(1).max(MAX_CLAY_LEADS) }).safeParse(input);
   if (!v.success) return { ok: false, message: `Pick a subroutine and 1–${MAX_CLAY_LEADS} leads.` };
   try {
-    const r = await runClay(createAdminClient(), v.data.subroutineId, v.data.leadIds, me.id);
+    const r = await runClay(createAdminClient(), await workspaceId(), v.data.subroutineId, v.data.leadIds, me.id);
     revalidatePath("/settings");
     if (!r.sent) return { ok: false, runId: r.runId, message: `Clay didn't take any leads${r.error ? `: ${r.error}` : ""}.` };
     return {

@@ -1,5 +1,6 @@
 "use server";
 
+import { canSee } from "@/lib/services/visible";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
@@ -31,6 +32,7 @@ export async function sendReply(input: { conversationId: string; draftId?: strin
   const missing = needAdmin();
   if (missing) return { ok: false, error: missing };
   const { conversationId, draftId, body } = v.data;
+  if (!(await canSee("conversations", conversationId))) return { ok: false, error: "Conversation not found." };
   const db = createAdminClient();
 
   const { data: conv } = await db
@@ -140,6 +142,7 @@ export async function writeReply(input: { conversationId: string; instruction?: 
   const missing = needAdmin();
   if (missing) return { ok: false, error: missing };
   if (!anthropicConfigured) return { ok: false, error: "Add ANTHROPIC_API_KEY to draft replies." };
+  if (!(await canSee("conversations", v.data.conversationId))) return { ok: false, error: "Conversation not found." };
   try {
     const r = await draftReply(createAdminClient(), v.data.conversationId, { instruction: v.data.instruction || undefined, current: v.data.current });
     revalidatePath("/inbox");

@@ -27,13 +27,13 @@ export class ClayError extends Error {}
  * Posts each lead to the subroutine's Clay table. Each run gets its own callback URL with a
  * one-time token; Clay's last column posts results there (see handleClayCallback).
  */
-export async function runClay(db: Db, subroutineId: string, leadIds: string[], userId: string) {
+export async function runClay(db: Db, workspaceId: string, subroutineId: string, leadIds: string[], userId: string) {
   const ids = [...new Set(leadIds)].slice(0, MAX_CLAY_LEADS);
   const host = new URL(env.appUrl).hostname;
   if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".local"))
     throw new ClayError("Clay can't send results to a local address. Set NEXT_PUBLIC_APP_URL to Outto's public URL.");
   const [{ data: sub }, { data: target }] = await Promise.all([
-    db.from("clay_subroutines").select("id, name").eq("id", subroutineId).maybeSingle(),
+    db.from("clay_subroutines").select("id, name").eq("id", subroutineId).eq("workspace_id", workspaceId).maybeSingle(),
     db.rpc("clay_subroutine_target", { p_id: subroutineId }),
   ]);
   const t = target as { url?: string; token?: string | null } | null;
@@ -43,7 +43,8 @@ export async function runClay(db: Db, subroutineId: string, leadIds: string[], u
   const { data: leads, error } = await db
     .from("leads")
     .select("id, full_name, first_name, last_name, title, email, linkedin_url, location, company:companies(name, domain)")
-    .in("id", ids);
+    .in("id", ids)
+    .eq("workspace_id", workspaceId);
   if (error) throw new ClayError(error.message);
   if (!leads?.length) throw new ClayError("None of those leads exist.");
 
@@ -96,7 +97,7 @@ export async function runClay(db: Db, subroutineId: string, leadIds: string[], u
     }
   });
   await db.from("clay_runs").update({ sent, failed, error: lastError }).eq("id", run.id);
-  await db.from("events").insert({ type: "leads.clay_sent", user_id: userId, payload: { run_id: run.id, subroutine: sub.name, sent, failed } });
+  await db.from("events").insert({ type: "leads.clay_sent", workspace_id: workspaceId, user_id: userId, payload: { run_id: run.id, subroutine: sub.name, sent, failed } });
   return { runId: run.id, subroutine: sub.name, sent, failed, error: lastError, skipped: ids.length - leads.length };
 }
 

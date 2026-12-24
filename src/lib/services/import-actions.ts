@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireUser } from "@/lib/session";
+import { requireUser, workspaceId } from "@/lib/session";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 
 const s = z.string().max(500).nullable();
@@ -56,7 +56,7 @@ export async function finishImport(listId: string, totals: ImportResult & { file
   // events are append-only and written server-side with the service role
   const { error } = await createAdminClient()
     .from("events")
-    .insert({ type: "leads.imported", user_id: user.id, payload: { list_id: listId, ...totals } });
+    .insert({ type: "leads.imported", workspace_id: await workspaceId(), user_id: user.id, payload: { list_id: listId, ...totals } });
   if (error) console.error("failed to log import", error.message);
   revalidatePath("/leads");
 }

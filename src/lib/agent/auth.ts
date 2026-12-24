@@ -2,7 +2,8 @@ import "server-only";
 import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
-import type { Profile } from "@/lib/session";
+import { PROFILE_COLS, type Profile } from "@/lib/session";
+import { accessTokenFor, SessionError } from "./session";
 import type { Actor } from "./actor";
 import { hashKey, keyFromHeaders } from "./keys";
 
@@ -16,7 +17,7 @@ export async function authenticate(req: Request): Promise<{ actor: Actor } | { s
   const db = createAdminClient();
   const { data } = await db
     .from("api_keys")
-    .select("id, last_used_at, user:users(id, email, full_name, role, timezone, title, onboarding_step, onboarded_at, active)")
+    .select(`id, last_used_at, workspace_id, user:users(${PROFILE_COLS}, active)`)
     .eq("key_hash", hashKey(key))
     .is("revoked_at", null)
     .maybeSingle();
@@ -31,5 +32,12 @@ export async function authenticate(req: Request): Promise<{ actor: Actor } | { s
   }
   const { active: _active, ...profile } = user;
   void _active;
-  return { actor: { user: profile, keyId: data.id } };
+  let accessToken: string;
+  try {
+    accessToken = await accessTokenFor(profile);
+  } catch (err) {
+    return { status: 503, error: err instanceof SessionError ? err.message : "Couldn't open a session for this key. Try again." };
+  }
+  // the workspace is checked again by the database on every query: a key whose owner lost access sees nothing
+  return { actor: { user: profile, keyId: data.id, workspaceId: data.workspace_id, accessToken } };
 }

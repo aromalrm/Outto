@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireUser } from "@/lib/session";
+import { requireUser, requireWorkspace } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import { startConnect } from "@/lib/services/senders";
 import { UnipileError } from "@/lib/unipile";
@@ -47,8 +47,11 @@ export async function inviteMember(_: unknown, form: FormData) {
   const email = z.email().safeParse(String(form.get("email") ?? "").trim().toLowerCase());
   if (!email.success) return { error: "Enter a valid email." };
   const role = form.get("role") === "admin" ? "admin" : "member";
+  // members open only the workspaces on their invite; default is the one the admin is in
+  const picked = form.getAll("workspace").map(String).filter((w) => z.uuid().safeParse(w).success);
+  const workspaceIds = picked.length ? picked : [(await requireWorkspace()).current.id];
   const supabase = await createClient();
-  const { error } = await supabase.from("invites").upsert({ email: email.data, role, invited_by: user.id });
+  const { error } = await supabase.from("invites").upsert({ email: email.data, role, invited_by: user.id, workspace_ids: workspaceIds });
   if (error) return { error: error.message };
   revalidatePath("/settings");
   return { ok: `Invited ${email.data}. They can sign in at /sign-in.` };

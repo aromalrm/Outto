@@ -100,6 +100,9 @@ export async function writeDraftNow(input: { id: string }): Promise<Result> {
   const id = Id.parse(input.id);
   const notReady = aiReady();
   if (notReady) return { ok: false, error: notReady };
+  // only a draft this person can see (this workspace)
+  const { data: visible } = await (await createClient()).from("drafts").select("id").eq("id", id).maybeSingle();
+  if (!visible) return { ok: false, error: "Draft not found." };
   // take the draft only if the background job isn't writing it right now, and hold it for 5 minutes
   const now = new Date();
   const leaseFree = new Date(now.getTime() - 5 * 60_000).toISOString();

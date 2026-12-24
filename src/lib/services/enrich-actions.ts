@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireUser } from "@/lib/session";
+import { requireUser, workspaceId } from "@/lib/session";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { apolloConfigured, hubspotConfigured } from "@/lib/env";
 import { apolloBulkMatch } from "@/lib/apollo";
@@ -35,6 +35,7 @@ export async function enrichWithApollo(leadIds: string[]): Promise<EnrichOutcome
   if (!apolloConfigured) return { ok: false, message: "Add APOLLO_API_KEY to enable Apollo enrichment." };
   const ids = Ids.parse(leadIds);
   const supabase = await createClient();
+  const ws = await workspaceId();
   const { data } = await supabase
     .from("leads")
     .select("id, full_name, first_name, last_name, title, email, email_status, linkedin_url, location, timezone, properties, company_id, company:companies(id, name, domain)")
@@ -69,7 +70,7 @@ export async function enrichWithApollo(leadIds: string[]): Promise<EnrichOutcome
           if (!l.company?.domain && c.domain) {
             const { data: co } = await supabase
               .from("companies")
-              .upsert({ domain: c.domain, name: c.name ?? l.company?.name ?? null }, { onConflict: "domain" })
+              .upsert({ workspace_id: ws, domain: c.domain, name: c.name ?? l.company?.name ?? null }, { onConflict: "workspace_id,domain" })
               .select("id")
               .single();
             companyId = co?.id ?? companyId;
@@ -116,7 +117,7 @@ export async function enrichWithApollo(leadIds: string[]): Promise<EnrichOutcome
 
   await createAdminClient()
     .from("events")
-    .insert({ type: "leads.enriched", user_id: user.id, payload: { provider: "apollo", requested: leads.length, matched, emails } });
+    .insert({ type: "leads.enriched", workspace_id: ws, user_id: user.id, payload: { provider: "apollo", requested: leads.length, matched, emails } });
   return { ok: true, message: `Apollo matched ${matched} of ${leads.length}, found ${emails} new email${emails === 1 ? "" : "s"}.` };
 }
 
@@ -125,6 +126,11 @@ export async function checkHubspot(leadIds: string[]): Promise<EnrichOutcome> {
   const user = await requireUser();
   if (!hubspotConfigured) return { ok: false, message: "Add HUBSPOT_ACCESS_TOKEN to enable HubSpot checks." };
   const ids = Ids.parse(leadIds);
+  // the deployment's HubSpot belongs to the workspace that syncs to it; don't match other clients' leads against it
+  const { data: owner } = await createAdminClient().from("integrations").select("workspace_id").eq("kind", "hubspot").eq("enabled", true).maybeSingle();
+  if (owner && owner.workspace_id !== (await workspaceId())) {
+    return { ok: false, message: "HubSpot is connected to another workspace. Check these leads from there." };
+  }
   try {
     const r = await runHubspotCheck(await createClient(), ids, user.id);
     revalidatePath("/leads");

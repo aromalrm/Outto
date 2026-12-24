@@ -106,6 +106,8 @@ export async function completeConnect(requestId: string, accountId: string) {
         .from("sender_accounts")
         .insert({
           ...row,
+          // the account joins the workspace the connect was started from
+          workspace_id: req.workspace_id,
           limits: DEFAULT_LIMITS[d.channel],
           warmup_started_at: new Date().toISOString(),
           timezone: owner?.timezone ?? "UTC",

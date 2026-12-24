@@ -4,6 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient as createJsClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { currentActor } from "@/lib/agent/actor";
+import { actorClient } from "@/lib/agent/session";
 
 function cookieClient(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   return createServerClient(env.supabaseUrl, env.supabaseKey, {
@@ -21,8 +22,9 @@ function cookieClient(cookieStore: Awaited<ReturnType<typeof cookies>>) {
 }
 
 export async function createClient() {
-  // API and MCP requests act as the key's owner, already checked to be an active member
-  if (currentActor()) return createAdminClient() as unknown as ReturnType<typeof cookieClient>;
+  // API and MCP requests run signed in as the key's owner, in the key's workspace, under RLS
+  const actor = currentActor();
+  if (actor) return actorClient(actor.accessToken, actor.workspaceId) as unknown as ReturnType<typeof cookieClient>;
   return cookieClient(await cookies());
 }
 

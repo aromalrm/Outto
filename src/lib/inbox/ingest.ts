@@ -9,27 +9,28 @@ export type IngestResult =
   | { status: "recorded" | "duplicate"; inbound: boolean; messageId: string; conversationId: string }
   | { status: "ignored"; reason: string };
 
-type SenderRow = { id: string; channel: "linkedin" | "email"; handle: string | null; unipile_account_id: string | null; provider_user_id: string | null };
+type SenderRow = { id: string; workspace_id: string; channel: "linkedin" | "email"; handle: string | null; unipile_account_id: string | null; provider_user_id: string | null };
 
 async function senderByAccount(db: Db, accountId: string): Promise<SenderRow | null> {
   const { data } = await db
     .from("sender_accounts")
-    .select("id, channel, handle, unipile_account_id, provider_user_id")
+    .select("id, workspace_id, channel, handle, unipile_account_id, provider_user_id")
     .eq("unipile_account_id", accountId)
     .maybeSingle();
   return (data as SenderRow | null) ?? null;
 }
 
-async function leadByProviderIds(db: Db, ids: string[]) {
+// leads are matched only inside the sender's own workspace
+async function leadByProviderIds(db: Db, ws: string, ids: string[]) {
   if (!ids.length) return null;
-  const { data } = await db.from("leads").select("id, linkedin_provider_id").in("linkedin_provider_id", ids).limit(2);
+  const { data } = await db.from("leads").select("id, linkedin_provider_id").eq("workspace_id", ws).in("linkedin_provider_id", ids).limit(2);
   return data?.length === 1 ? data[0] : null;
 }
 
-async function leadsByEmails(db: Db, emails: string[]) {
+async function leadsByEmails(db: Db, ws: string, emails: string[]) {
   const list = [...new Set(emails.map((e) => e.toLowerCase()).filter(Boolean))];
   if (!list.length) return new Map<string, string>();
-  const { data } = await db.from("leads").select("id, email").in("email", list);
+  const { data } = await db.from("leads").select("id, email").eq("workspace_id", ws).in("email", list);
   return new Map((data ?? []).filter((l) => l.email).map((l) => [l.email!.toLowerCase(), l.id]));
 }
 
@@ -110,7 +111,7 @@ export async function ingestLinkedin(db: Db, e: LinkedinEvent): Promise<IngestRe
   let lead: { id: string; linkedin_provider_id: string | null } | null = null;
   if (others.length <= 1) {
     const candidates = fromMe ? others : [...new Set([e.senderProviderId, ...others].filter((x): x is string => !!x && x !== own))];
-    lead = await leadByProviderIds(db, candidates);
+    lead = await leadByProviderIds(db, sender.workspace_id, candidates);
   }
   if (!lead && conv?.lead_id) lead = { id: conv.lead_id, linkedin_provider_id: null };
 
@@ -129,7 +130,7 @@ export async function ingestLinkedin(db: Db, e: LinkedinEvent): Promise<IngestRe
         if (mine) await db.from("sender_accounts").update({ provider_user_id: mine }).eq("id", sender.id);
       }
       others = [counterpart];
-      lead ??= await leadByProviderIds(db, [counterpart]);
+      lead ??= await leadByProviderIds(db, sender.workspace_id, [counterpart]);
     }
   }
   if (!lead) return ignore(db, sender.id, e.chatId, "not a lead");
@@ -158,7 +159,7 @@ export async function ingestEmail(db: Db, e: EmailEvent): Promise<IngestResult> 
   const inbound = e.event === "mail_received";
   const self = sender.handle?.toLowerCase();
   const counterpart = inbound ? (e.from && e.from.email !== self ? [e.from.email] : []) : e.to.filter((t) => t !== self);
-  const leads = await leadsByEmails(db, counterpart);
+  const leads = await leadsByEmails(db, sender.workspace_id, counterpart);
   const leadId = counterpart.map((c) => leads.get(c)).find(Boolean);
   if (!leadId) return { status: "ignored", reason: "not a lead" };
 
@@ -209,7 +210,7 @@ export async function syncInboxes(db: Db, opts: { now?: Date; maxSenders?: numbe
   const due = new Date(now.getTime() - SYNC_EVERY_MS).toISOString();
   const { data: senders } = await db
     .from("sender_accounts")
-    .select("id, channel, handle, unipile_account_id, inbox_synced_at")
+    .select("id, workspace_id, channel, handle, unipile_account_id, inbox_synced_at")
     .eq("status", "ok")
     .not("unipile_account_id", "is", null)
     .or(`inbox_synced_at.is.null,inbox_synced_at.lt.${due}`)
@@ -221,7 +222,8 @@ export async function syncInboxes(db: Db, opts: { now?: Date; maxSenders?: numbe
     const since = new Date(s.inbox_synced_at ? new Date(s.inbox_synced_at).getTime() - OVERLAP_MS : now.getTime() - FIRST_SYNC_MS).toISOString();
     report.senders++;
     try {
-      const results = s.channel === "linkedin" ? await syncLinkedin(db, s.unipile_account_id!, since) : await syncEmail(db, s.unipile_account_id!, since);
+      const results =
+        s.channel === "linkedin" ? await syncLinkedin(db, s.workspace_id, s.unipile_account_id!, since) : await syncEmail(db, s.workspace_id, s.unipile_account_id!, since);
       for (const r of results) {
         if (r.status !== "recorded") continue;
         report.recorded++;
@@ -235,7 +237,7 @@ export async function syncInboxes(db: Db, opts: { now?: Date; maxSenders?: numbe
   return report;
 }
 
-async function syncLinkedin(db: Db, accountId: string, since: string) {
+async function syncLinkedin(db: Db, ws: string, accountId: string, since: string) {
   const out: IngestResult[] = [];
   const chats = [];
   let cursor: string | null | undefined;
@@ -248,7 +250,7 @@ async function syncLinkedin(db: Db, accountId: string, since: string) {
   if (!chats.length) return out;
 
   const ids = [...new Set(chats.map((c) => c.attendee_provider_id!))];
-  const { data: leads } = await db.from("leads").select("id, linkedin_provider_id").in("linkedin_provider_id", ids);
+  const { data: leads } = await db.from("leads").select("id, linkedin_provider_id").eq("workspace_id", ws).in("linkedin_provider_id", ids);
   const known = new Set((leads ?? []).map((l) => l.linkedin_provider_id));
   for (const chat of chats.filter((c) => known.has(c.attendee_provider_id!))) {
     const msgs = await listChatMessages(chat.id, { after: since, limit: 50 });
@@ -275,13 +277,13 @@ async function syncLinkedin(db: Db, accountId: string, since: string) {
   return out;
 }
 
-async function syncEmail(db: Db, accountId: string, since: string) {
+async function syncEmail(db: Db, ws: string, accountId: string, since: string) {
   const out: IngestResult[] = [];
   for (const role of ["inbox", "sent"] as const) {
     const res = await listEmails({ accountId, role, after: since, limit: 50 });
     const items = role === "sent" ? res.items.filter((m) => m.origin !== "unipile") : res.items;
     const addrs = items.flatMap((m) => (role === "inbox" ? [m.from_attendee?.identifier ?? ""] : (m.to_attendees ?? []).map((a) => a.identifier)));
-    const leads = await leadsByEmails(db, addrs);
+    const leads = await leadsByEmails(db, ws, addrs);
     for (const m of [...items].sort((a, b) => a.date.localeCompare(b.date))) {
       const who = role === "inbox" ? [m.from_attendee?.identifier ?? ""] : (m.to_attendees ?? []).map((a) => a.identifier);
       if (!who.some((w) => leads.has(w.toLowerCase()))) continue;

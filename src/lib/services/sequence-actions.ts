@@ -1,5 +1,6 @@
 "use server";
 
+import { canSee } from "@/lib/services/visible";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
@@ -81,6 +82,7 @@ export async function previewAiStep(input: {
     .parse(input);
   if (!anthropicConfigured) return { ok: false, error: "Add ANTHROPIC_API_KEY to preview AI steps." };
   if (!env.supabaseServiceKey) return { ok: false, error: "Add SUPABASE_SECRET_KEY to preview AI steps." };
+  if (!(await canSee("campaigns", v.campaignId)) || !(await canSee("leads", v.leadId))) return { ok: false, error: "Lead or campaign not found." };
   try {
     const ctx = await previewContext(createAdminClient(), { ...v, senderName: me.full_name ?? null });
     const out = await writeDraft(ctx);

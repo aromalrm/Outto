@@ -3,12 +3,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Profile } from "@/lib/session";
 
 /**
- * The person an API or MCP request acts as. While set, `createClient()` returns the service-role
- * client and `requireUser()` returns this person, so the service layer works unchanged.
- * Access is then checked in code: the key belongs to an active member, and admin-only operations
- * are not offered to agents.
+ * The person an API or MCP request acts as, in the workspace its key belongs to. While set,
+ * `createClient()` returns a client signed in as that person and pinned to that workspace,
+ * so the service layer works unchanged and row-level security applies as it does in the app.
  */
-export type Actor = { user: Profile; keyId: string };
+export type Actor = { user: Profile; keyId: string; workspaceId: string; accessToken: string };
 
 const store = new AsyncLocalStorage<Actor>();
 

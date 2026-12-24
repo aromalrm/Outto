@@ -38,7 +38,8 @@ type Lead = {
 };
 
 export async function hubspotSettings(db: Db): Promise<{ enabled: boolean; settings: HubspotSettings }> {
-  const { data } = await db.from("integrations").select("enabled, settings").eq("kind", "hubspot").maybeSingle();
+  // one workspace at most has HubSpot on; the worker uses its settings
+  const { data } = await db.from("integrations").select("enabled, settings").eq("kind", "hubspot").order("enabled", { ascending: false }).limit(1).maybeSingle();
   return { enabled: !!data?.enabled, settings: parseHubspotSettings(data?.settings) };
 }
 
