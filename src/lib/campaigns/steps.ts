@@ -8,6 +8,7 @@ export const STEP_TYPES = [
   "invite",
   "wait_connected",
   "message",
+  "voice_note",
   "inmail",
   "email",
   "wait",
@@ -23,6 +24,7 @@ export const STEP_LABEL: Record<StepType, string> = {
   invite: "Connection invite",
   wait_connected: "Wait until connected",
   message: "LinkedIn message",
+  voice_note: "Voice note",
   inmail: "InMail",
   email: "Email",
   wait: "Wait",
@@ -37,6 +39,7 @@ export const STEP_CHANNEL: Record<StepType, "linkedin" | "email" | null> = {
   invite: "linkedin",
   wait_connected: "linkedin",
   message: "linkedin",
+  voice_note: "linkedin",
   inmail: "linkedin",
   email: "email",
   wait: null,
@@ -49,12 +52,19 @@ export const CONTENT_STEPS = ["invite", "message", "inmail", "comment_post", "em
 export type ContentStepType = (typeof CONTENT_STEPS)[number];
 export const isContentStep = (t: StepType): t is ContentStepType => (CONTENT_STEPS as readonly string[]).includes(t);
 
+/** Steps that wait in Approvals before they go out: written ones, and voice notes the sender records. */
+export const DRAFT_STEPS = [...CONTENT_STEPS, "voice_note"] as const;
+export type DraftStepType = (typeof DRAFT_STEPS)[number];
+export const isDraftStep = (t: StepType): t is DraftStepType => (DRAFT_STEPS as readonly string[]).includes(t);
+
 /** Steps that do something to or for the lead (a sequence needs at least one). */
-export const ACTION_STEPS: StepType[] = ["view_profile", "like_post", "comment_post", "invite", "message", "inmail", "email"];
+export const ACTION_STEPS: StepType[] = ["view_profile", "like_post", "comment_post", "invite", "message", "voice_note", "inmail", "email"];
 
 export const INVITE_NOTE_MAX = 300;
 export const COMMENT_MAX = 1250;
 export const INMAIL_SUBJECT_MAX = 200;
+/** LinkedIn caps voice notes at one minute. */
+export const VOICE_SECONDS_MAX = 60;
 
 const Content = z.object({
   mode: z.enum(["template", "ai"]),
@@ -90,6 +100,8 @@ export const StepConfig = {
   invite: z.object({ note: Content.nullable().default(null) }),
   wait_connected: z.object({ timeout_days: z.number().int().min(1).max(60).default(14), on_timeout: Jump.default({ to: "end" }) }),
   message: z.object({ content: Content }),
+  /** The sender records each note themselves; `notes` reminds them what to say (template variables allowed). */
+  voice_note: z.object({ notes: z.string().max(1000).default("") }),
   inmail: z.object({ subject: z.string().max(INMAIL_SUBJECT_MAX).default(""), content: Content, open_profile_only: z.boolean().default(true) }),
   email: z.object({ subject: z.string().max(300).default(""), content: Content, new_thread: z.boolean().default(false) }),
   wait: z.object({ days: z.number().int().min(1).max(60).default(3) }),
@@ -124,6 +136,7 @@ export function defaultConfig(type: StepType): Record<string, unknown> {
     invite: { note: null },
     wait_connected: { timeout_days: 14, on_timeout: { to: "end" } },
     message: { content: hiContent() },
+    voice_note: { notes: "Thank {{first_name|them}} for connecting, mention one thing about them, ask one easy question. 20 to 40 seconds." },
     inmail: { subject: "", content: hiContent(), open_profile_only: true },
     email: { subject: "", content: hiContent(), new_thread: false },
     wait: { days: 3 },
@@ -135,6 +148,7 @@ export function defaultConfig(type: StepType): Record<string, unknown> {
 
 /** Content a step sends, if any. Invites only have content when a note is set. */
 export function stepContent(step: Step): { subject?: string; content: Content } | null {
+  if (step.type === "voice_note") return { content: { mode: "template", template: (step.config as { notes?: string }).notes ?? "", prompt: "" } };
   if (step.type === "message" || step.type === "comment_post") return { content: (step.config as { content: Content }).content };
   if (step.type === "email" || step.type === "inmail") {
     const c = step.config as { subject: string; content: Content };
@@ -190,7 +204,7 @@ export function validateSequence(steps: Step[], senders: { linkedin: boolean; em
       if (b.condition === "open_profile" && !viewedProfile) {
         issues.push({ level: "warning", step: n, message: "Open Profile is only known after a View profile step. Without one, this takes the \"no\" path." });
       }
-      if (b.condition === "opened_message" && !steps.slice(0, i).some((x) => x.type === "message" || x.type === "inmail")) {
+      if (b.condition === "opened_message" && !steps.slice(0, i).some((x) => x.type === "message" || x.type === "voice_note" || x.type === "inmail")) {
         issues.push({ level: "warning", step: n, message: "Checks if a message was opened, but no message is sent before it." });
       }
     }
@@ -224,7 +238,7 @@ export function validateSequence(steps: Step[], senders: { linkedin: boolean; em
     if (s.type === "inmail" && (s.config as { open_profile_only?: boolean }).open_profile_only && !viewedProfile) {
       issues.push({ level: "warning", step: n, message: "Open Profile is only known after a View profile step. Without one, this InMail is skipped." });
     }
-    if (s.type === "message" && !waitedForConnection) {
+    if ((s.type === "message" || s.type === "voice_note") && !waitedForConnection) {
       issues.push({ level: "warning", step: n, message: "LinkedIn messages only reach 1st-degree connections. Others will be skipped." });
     }
   });

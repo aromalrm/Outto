@@ -7,6 +7,7 @@ export const TASK_ACTION: Record<Action, string> = {
   profile_view: "view_profile",
   like: "like_post",
   comment: "comment_post",
+  voice: "voice_note",
   inmail: "inmail",
   email: "email",
 };

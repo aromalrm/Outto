@@ -10,6 +10,9 @@ import { isContentStep, type StepType } from "@/lib/campaigns/steps";
 import { DraftGenerationError } from "@/lib/ai/claude";
 import { generateStepDraft } from "@/lib/ai/drafts";
 import { anthropicConfigured, env } from "@/lib/env";
+import { currentActor } from "@/lib/agent/actor";
+import { VOICE_BUCKET, VOICE_MAX_BYTES } from "@/lib/voice/storage";
+import { audioExt } from "@/lib/voice/ext";
 
 type Result = { ok: true; body?: string; subject?: string | null; rationale?: string; issues?: string[] } | { ok: false; error: string };
 
@@ -19,10 +22,12 @@ const Id = z.uuid();
 export async function approveDraft(input: { id: string; body: string; subject?: string | null }): Promise<Result> {
   const user = await requireUser();
   const id = Id.parse(input.id);
-  const body = z.string().trim().min(1).max(10000).parse(input.body);
   const supabase = await createClient();
-  const { data: d } = await supabase.from("drafts").select("status, subject, ai_context_snapshot, step:campaign_steps(type)").eq("id", id).single();
+  const { data: d } = await supabase.from("drafts").select("status, subject, body, audio_path, ai_context_snapshot, step:campaign_steps(type)").eq("id", id).single();
   const type = (d?.step as unknown as { type: string } | null)?.type;
+  // a voice note sends the sender's recording; its text is only their talking points
+  if (type === "voice_note" && !d?.audio_path) return { ok: false, error: "Record the voice note first." };
+  const body = type === "voice_note" ? (d?.body ?? "") : z.string().trim().min(1).max(10000).parse(input.body);
   // a reply in an email thread keeps the thread's subject
   const threaded = !!(d?.ai_context_snapshot as { threaded?: boolean } | null)?.threaded;
   const subject = threaded ? (d?.subject ?? null) : (input.subject ?? null);
@@ -132,7 +137,7 @@ export async function approveAllForCampaign(form: FormData) {
     (from, to) =>
       supabase
         .from("drafts")
-        .select("id, body, subject, step:campaign_steps(type), enrollment:enrollments!inner(campaign_id)")
+        .select("id, body, subject, audio_path, step:campaign_steps(type), enrollment:enrollments!inner(campaign_id)")
         .eq("kind", "step")
         .eq("status", "awaiting_review")
         .eq("enrollment.campaign_id", campaignId)
@@ -144,6 +149,8 @@ export async function approveAllForCampaign(form: FormData) {
   const ok = drafts
     .filter((d) => {
       const type = (d.step as unknown as { type: string } | null)?.type;
+      // voice notes wait for the sender to record them
+      if (type === "voice_note") return !!d.audio_path;
       return !(type && isContentStep(type as StepType)) || !checkDraft(type as StepType, d.body, d.subject).length;
     })
     .map((d) => d.id);
@@ -155,4 +162,75 @@ export async function approveAllForCampaign(form: FormData) {
       .in("id", ok.slice(i, i + 200));
   }
   revalidatePath("/approvals");
+}
+
+/** The draft's voice note, and whether the signed-in person is the sender who must record it. */
+async function voiceDraft(id: string) {
+  const me = await requireUser();
+  const supabase = await createClient();
+  // read with the person's own access first: they must be able to see this draft
+  const { data: d } = await supabase
+    .from("drafts")
+    .select("id, status, audio_path, step:campaign_steps(type), enrollment:enrollments(sender:sender_accounts!enrollments_sender_id_fkey(owner_user_id))")
+    .eq("id", id)
+    .maybeSingle();
+  const type = (d?.step as unknown as { type: string } | null)?.type;
+  const owner = (d?.enrollment as unknown as { sender: { owner_user_id: string } | null } | null)?.sender?.owner_user_id;
+  if (!d || type !== "voice_note") return { error: "Not a voice note." } as const;
+  if (owner !== me.id) return { error: "Only the sender records their own voice notes." } as const;
+  if (d.status !== "awaiting_review") return { error: "This voice note was approved or discarded meanwhile." } as const;
+  return { me, draft: d } as const;
+}
+
+/**
+ * Saves the voice note the sender just recorded for this lead. Only the person whose LinkedIn
+ * account sends it can record it: it goes out in their voice.
+ */
+export async function saveVoiceNote(form: FormData): Promise<Result> {
+  if (currentActor()) return { ok: false, error: "Voice notes are recorded by the sender, in Outto." };
+  const id = Id.safeParse(form.get("id"));
+  if (!id.success) return { ok: false, error: "Invalid draft" };
+  const file = form.get("audio");
+  if (!(file instanceof File) || !file.size) return { ok: false, error: "Nothing was recorded." };
+  const type = file.type.split(";")[0].trim();
+  if (!type.startsWith("audio/")) return { ok: false, error: "That isn't an audio recording." };
+  if (file.size > VOICE_MAX_BYTES) return { ok: false, error: "That recording is too large. Keep it under a minute." };
+  const seconds = Math.round(Number(form.get("seconds")) || 0);
+  if (seconds > 61) return { ok: false, error: "LinkedIn voice notes are at most a minute." };
+  if (seconds > 0 && seconds < 2) return { ok: false, error: "That's too short." };
+
+  const v = await voiceDraft(id.data);
+  if ("error" in v) return { ok: false, error: v.error as string };
+  const db = createAdminClient();
+  const path = `${id.data}/${Date.now()}.${audioExt(type)}`;
+  const { error: upErr } = await db.storage.from(VOICE_BUCKET).upload(path, file, { contentType: type, upsert: false });
+  if (upErr) return { ok: false, error: upErr.message };
+  const { data } = await db
+    .from("drafts")
+    .update({ audio_path: path, audio_type: type, audio_seconds: seconds || null, audio_recorded_by: v.me.id })
+    .eq("id", id.data)
+    .eq("status", "awaiting_review")
+    .select("id")
+    .maybeSingle();
+  if (!data) {
+    await db.storage.from(VOICE_BUCKET).remove([path]);
+    return { ok: false, error: "This voice note was approved or discarded meanwhile." };
+  }
+  if (v.draft.audio_path) await db.storage.from(VOICE_BUCKET).remove([v.draft.audio_path]);
+  revalidatePath("/approvals");
+  return { ok: true };
+}
+
+/** Deletes the recording so the sender can record again. */
+export async function removeVoiceNote(input: { id: string }): Promise<Result> {
+  if (currentActor()) return { ok: false, error: "Voice notes are recorded by the sender, in Outto." };
+  const id = Id.safeParse(input.id);
+  if (!id.success) return { ok: false, error: "Invalid draft" };
+  const v = await voiceDraft(id.data);
+  if ("error" in v) return { ok: false, error: v.error as string };
+  const db = createAdminClient();
+  await db.from("drafts").update({ audio_path: null, audio_type: null, audio_seconds: null, audio_recorded_by: null }).eq("id", id.data).eq("status", "awaiting_review");
+  if (v.draft.audio_path) await db.storage.from(VOICE_BUCKET).remove([v.draft.audio_path]);
+  revalidatePath("/approvals");
+  return { ok: true };
 }

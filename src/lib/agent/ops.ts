@@ -97,6 +97,7 @@ const STEP_HELP = [
   "invite { note: null | Content } (note up to 300 characters);",
   "wait_connected { timeout_days: 1-60, on_timeout: Jump };",
   "message { content: Content } (1st-degree connections only);",
+  "voice_note { notes: string } (the sender records it themselves in Approvals, up to a minute; notes only remind them what to say; 1st-degree connections only);",
   "inmail { subject: string, content: Content, open_profile_only: boolean } (open_profile_only: true sends only free InMails to Open Profiles and skips everyone else; needs a view_profile step first);",
   "email { subject: string, content: Content, new_thread: boolean } (an AI email with an empty subject gets one from Claude);",
   "wait { days: 1-60 };",

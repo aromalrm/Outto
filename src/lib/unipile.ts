@@ -208,6 +208,25 @@ export function sendLinkedinMessage(accountId: string, providerId: string, text:
   return call<{ object?: string; chat_id?: string; message_id?: string }>("/chats", { method: "POST", body: form });
 }
 
+/**
+ * Sends a LinkedIn voice note: in the existing chat when there is one, else in a new chat.
+ * LinkedIn caps voice notes at one minute.
+ */
+export function sendLinkedinVoice(
+  accountId: string,
+  target: { chatId: string } | { providerId: string },
+  file: { bytes: Buffer; filename: string; type: string },
+) {
+  const form = new FormData();
+  form.set("account_id", accountId);
+  form.set("voice_message", new Blob([new Uint8Array(file.bytes)], { type: file.type }), file.filename);
+  if ("chatId" in target) {
+    return call<{ object?: string; message_id?: string; chat_id?: string }>(`/chats/${encodeURIComponent(target.chatId)}/messages`, { method: "POST", body: form });
+  }
+  form.append("attendees_ids", target.providerId);
+  return call<{ object?: string; chat_id?: string; message_id?: string }>("/chats", { method: "POST", body: form });
+}
+
 export function sendEmail(opts: {
   accountId: string;
   to: { email: string; name?: string | null };

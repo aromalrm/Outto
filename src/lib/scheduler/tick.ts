@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { settle, type Facts } from "@/lib/campaigns/engine";
-import { StepConfig, isContentStep, stepContent, type Step } from "@/lib/campaigns/steps";
+import { StepConfig, isDraftStep, stepContent, type Step } from "@/lib/campaigns/steps";
 import { leadVars, renderTemplate } from "@/lib/campaigns/template";
 import { DEFAULT_WINDOW, inWindow, periodStarts, type SendingWindow } from "@/lib/campaigns/window";
 import {
@@ -18,8 +18,11 @@ import {
   sendLinkedinInMail,
   sendLinkedinInvite,
   sendLinkedinMessage,
+  sendLinkedinVoice,
   type UnipilePost,
 } from "@/lib/unipile";
+import { toVoiceFile } from "@/lib/voice/audio";
+import { VOICE_BUCKET } from "@/lib/voice/storage";
 import { MAX_ATTEMPTS, capsFor, latestOwnPost, postForComment, publicIdFromUrl, randomGap, replySubject, retryDelayMinutes, textToHtml } from "./pure";
 import { threadSubject } from "./thread";
 import { recordSent } from "@/lib/inbox/ingest";
@@ -201,7 +204,8 @@ async function createStepDraft(db: Db, enrollmentId: string, step: Step, lead: L
     const root = step.type === "email" && !StepConfig.email.parse(step.config).new_thread ? await threadSubject(db, enrollmentId) : null;
     const subject = root ? { text: replySubject(root), missing: [] as string[] } : content.subject !== undefined ? renderTemplate(content.subject, vars) : null;
     const missing = [...new Set([...body.missing, ...(subject?.missing ?? [])])];
-    if (missing.length) return { created: false, missing };
+    // a voice note's talking points are a reminder for the sender, not sent: a gap doesn't matter
+    if (missing.length && step.type !== "voice_note") return { created: false, missing };
     draft = { body: body.text, subject: subject?.text ?? null, status: "awaiting_review", ai_context_snapshot: { mode: "template", vars, threaded: !!root } };
   } else {
     draft = { body: "", subject: null, status: "pending_generation", ai_context_snapshot: { mode: "ai", prompt: content.content.prompt } };
@@ -346,11 +350,11 @@ async function queueApprovedDrafts(db: Db, now: Date, report: TickReport) {
       await db.from("drafts").update({ status: "discarded", error: "step removed" }).eq("id", d.id);
       continue;
     }
-    if (!isContentStep(step.type)) {
+    if (!isDraftStep(step.type)) {
       await db.from("drafts").update({ status: "discarded", error: "step no longer sends a message" }).eq("id", d.id);
       continue;
     }
-    // content steps: the task action is the step type (invite, message, inmail, comment_post, email)
+    // draft steps: the task action is the step type (invite, message, voice_note, inmail, comment_post, email)
     const action = step.type;
     const senderId = action === "email" ? e.email_sender_id : e.sender_id;
     if (!senderId) continue;
@@ -437,7 +441,7 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
     if (!sender.unipile_account_id) throw new Error("sender has no Unipile account");
     const [{ data: e }, { data: draft }] = await Promise.all([
       db.from("enrollments").select("id, campaign_id, lead_id, email_thread_id, connected_at").eq("id", task.enrollment_id!).single(),
-      task.draft_id ? db.from("drafts").select("id, body, subject").eq("id", task.draft_id).single() : Promise.resolve({ data: null }),
+      task.draft_id ? db.from("drafts").select("id, body, subject, audio_path, audio_type").eq("id", task.draft_id).single() : Promise.resolve({ data: null }),
     ]);
     if (!e) throw new Error("enrollment missing");
     const { data: leadRow } = await db.from("leads").select(LEAD_COLS).eq("id", e.lead_id).single();
@@ -528,6 +532,34 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         result.chat_id = r.chat_id;
         if (r.chat_id) {
           await recordSent(db, { senderId: sender.id, leadId: lead.id, channel: "linkedin", chatKey: r.chat_id, providerMessageId: r.message_id ?? null, body: draft.body }).catch(
+            (err) => report.errors.push(`record ${task.id}: ${err instanceof Error ? err.message : err}`),
+          );
+        }
+        break;
+      }
+      case "voice_note": {
+        if (!lead.linkedin_provider_id) await resolve();
+        if (!draft?.audio_path) throw new Error("no recorded voice note");
+        const { data: blob, error: dlErr } = await db.storage.from(VOICE_BUCKET).download(draft.audio_path);
+        if (dlErr || !blob) throw new Error(`voice note recording missing: ${dlErr?.message ?? "not found"}`);
+        const file = await toVoiceFile(Buffer.from(await blob.arrayBuffer()), draft.audio_type ?? blob.type);
+        const { data: conv } = await db
+          .from("conversations")
+          .select("unipile_chat_id")
+          .eq("sender_id", sender.id)
+          .eq("lead_id", lead.id)
+          .eq("channel", "linkedin")
+          .not("unipile_chat_id", "is", null)
+          .order("last_message_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const target = conv?.unipile_chat_id ? { chatId: conv.unipile_chat_id } : { providerId: lead.linkedin_provider_id! };
+        const r = await send(() => sendLinkedinVoice(acc, target, file));
+        const chatId = r.chat_id ?? conv?.unipile_chat_id ?? null;
+        result.chat_id = chatId;
+        result.format = file.converted ? "m4a (converted)" : file.filename.split(".").pop();
+        if (chatId) {
+          await recordSent(db, { senderId: sender.id, leadId: lead.id, channel: "linkedin", chatKey: chatId, providerMessageId: r.message_id ?? null, body: "[Voice note]" }).catch(
             (err) => report.errors.push(`record ${task.id}: ${err instanceof Error ? err.message : err}`),
           );
         }

@@ -1,5 +1,7 @@
 import "server-only";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/session";
+import { VOICE_BUCKET } from "@/lib/voice/storage";
 import { STEP_LABEL, stepContent, type Step, type StepType } from "@/lib/campaigns/steps";
 import type { LeadPost, LeadProfile } from "@/lib/ai/context";
 
@@ -18,6 +20,8 @@ export type QueueItem = {
   /** email reply in an existing thread: the subject is the thread's and can't be edited */
   threaded: boolean;
   stepType: StepType;
+  /** voice notes: the sender records each one; only they can */
+  voice: { senderUserId: string | null; senderName: string | null; mine: boolean; audioUrl: string | null; seconds: number | null } | null;
   stepLabel: string;
   stepNumber: number;
   stepCount: number;
@@ -53,7 +57,10 @@ type Row = {
   generation_attempts: number;
   ai_context_snapshot: { mode?: string; rationale?: string; issues?: string[]; prompt?: string; threaded?: boolean } | null;
   step: { id: string; type: StepType; config: Record<string, unknown>; position: number } | null;
+  audio_path: string | null;
+  audio_seconds: number | null;
   enrollment: {
+    sender: { owner_user_id: string; owner: { full_name: string | null } | null } | null;
     campaign: { id: string; name: string } | null;
     lead: {
       id: string;
@@ -75,7 +82,7 @@ export async function loadQueue(filter: QueueFilter, campaignId?: string) {
   let q = supabase
     .from("drafts")
     .select(
-      "id, status, subject, body, error, due_at, generation_attempts, ai_context_snapshot, step:campaign_steps(id, type, config, position), enrollment:enrollments!inner(campaign_id, campaign:campaigns(id, name), lead:leads(id, full_name, title, location, email, linkedin_url, profile, recent_posts, properties, company:companies(name, domain, industry, size)))",
+      "id, status, subject, body, error, due_at, generation_attempts, ai_context_snapshot, audio_path, audio_seconds, step:campaign_steps(id, type, config, position), enrollment:enrollments!inner(campaign_id, sender:sender_accounts!enrollments_sender_id_fkey(owner_user_id, owner:users!sender_accounts_owner_user_id_fkey(full_name)), campaign:campaigns(id, name), lead:leads(id, full_name, title, location, email, linkedin_url, profile, recent_posts, properties, company:companies(name, domain, industry, size)))",
     )
     .eq("kind", "step")
     .in("status", STATUS[filter])
@@ -93,6 +100,15 @@ export async function loadQueue(filter: QueueFilter, campaignId?: string) {
     : { data: [] };
   const stepCount = new Map<string, number>();
   for (const s of stepRows ?? []) stepCount.set(s.campaign_id, (stepCount.get(s.campaign_id) ?? 0) + 1);
+
+  // recordings are private: hand the browser short-lived links to play them
+  const me = await requireUser();
+  const paths = rows.map((r) => r.audio_path).filter((p): p is string => !!p);
+  const signed = new Map<string, string>();
+  if (paths.length) {
+    const { data: urls } = await createAdminClient().storage.from(VOICE_BUCKET).createSignedUrls(paths, 3600);
+    for (const u of urls ?? []) if (u.path && u.signedUrl) signed.set(u.path, u.signedUrl);
+  }
 
   return rows
     .filter((r) => r.step && r.enrollment?.lead && r.enrollment.campaign)
@@ -112,6 +128,16 @@ export async function loadQueue(filter: QueueFilter, campaignId?: string) {
         issues: r.ai_context_snapshot?.issues ?? [],
         threaded: !!r.ai_context_snapshot?.threaded,
         stepType: step.type,
+        voice:
+          step.type === "voice_note"
+            ? {
+                senderUserId: r.enrollment!.sender?.owner_user_id ?? null,
+                senderName: r.enrollment!.sender?.owner?.full_name ?? null,
+                mine: r.enrollment!.sender?.owner_user_id === me.id,
+                audioUrl: r.audio_path ? (signed.get(r.audio_path) ?? null) : null,
+                seconds: r.audio_seconds,
+              }
+            : null,
         stepLabel: STEP_LABEL[step.type],
         stepNumber: step.position + 1,
         stepCount: stepCount.get(r.enrollment!.campaign!.id) ?? step.position + 1,

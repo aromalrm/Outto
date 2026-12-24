@@ -1,6 +1,6 @@
 /** Sending limits and warm-up (spec 4.1). Pure functions: used by UI and the scheduler. */
 
-export type Action = "invite" | "message" | "profile_view" | "like" | "comment" | "inmail" | "email";
+export type Action = "invite" | "message" | "profile_view" | "like" | "comment" | "voice" | "inmail" | "email";
 export type Cap = { daily: number; weekly?: number };
 export type Limits = Partial<Record<Action, Cap>>;
 
@@ -11,6 +11,7 @@ export const DEFAULT_LIMITS: Record<"linkedin" | "email", Limits> = {
     profile_view: { daily: 80 },
     like: { daily: 40 },
     comment: { daily: 20 },
+    voice: { daily: 15 },
     // InMails, including free ones to Open Profiles; paid InMail credits are LinkedIn's own monthly limit
     inmail: { daily: 10, weekly: 40 },
   },
@@ -24,6 +25,7 @@ export const WARMUP: Partial<Record<Action, { start: number; step: number }>> = 
   invite: { start: 5, step: 3 },
   message: { start: 15, step: 5 },
   comment: { start: 5, step: 2 },
+  voice: { start: 3, step: 2 },
   inmail: { start: 3, step: 1 },
   email: { start: 10, step: 5 },
 };
@@ -34,6 +36,7 @@ export const ACTION_LABEL: Record<Action, string> = {
   profile_view: "Profile views",
   like: "Post likes",
   comment: "Comments",
+  voice: "Voice notes",
   inmail: "InMails",
   email: "Emails",
 };

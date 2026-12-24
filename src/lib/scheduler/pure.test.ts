@@ -11,6 +11,7 @@ describe("capsFor", () => {
       view_profile: { daily: 80 },
       like_post: { daily: 40 },
       comment_post: { daily: 9 },
+      voice_note: { daily: 7 },
       inmail: { daily: 5, weekly: 40 },
     });
     expect(capsFor("email", { email: { daily: 25 } }, null, now)).toEqual({ email: { daily: 25 } });

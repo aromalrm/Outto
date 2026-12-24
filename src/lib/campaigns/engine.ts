@@ -106,6 +106,7 @@ export function nextMove(steps: Step[], index: number, enteredAt: Date, facts: F
       if (facts.connected) return { type: "goto", index: index + 1, reason: "already_connected" };
       return { type: "act", step, index };
     case "message":
+    case "voice_note":
       if (!facts.hasLinkedin) return { type: "goto", index: index + 1, reason: "no_linkedin" };
       if (!facts.connected) return { type: "goto", index: index + 1, reason: "not_connected" };
       return { type: "act", step, index };

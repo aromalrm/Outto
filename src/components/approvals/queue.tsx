@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { checkDraft } from "@/lib/ai/check";
 import { INVITE_NOTE_MAX, isContentStep } from "@/lib/campaigns/steps";
+import { VoiceRecorder } from "./voice-recorder";
 import type { QueueFilter, QueueItem } from "@/lib/services/approvals";
 import { approveDraft, discardDraft, regenerateDraft, writeDraftNow } from "@/lib/services/draft-actions";
 
@@ -101,6 +102,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
 
   const approve = useCallback(() => {
     if (!item || !edit || item.status !== "awaiting_review" || pending) return;
+    if (item.voice && !item.voice.audioUrl) return setError("Record the voice note first.");
     if (liveIssues.length) return setError(`Fix before approving: ${liveIssues.join(". ")}`);
     start(async () => {
       const r = await approveDraft({ id: item.id, body: edit.body, subject: (item.stepType === "email" || item.stepType === "inmail") && !item.threaded ? edit.subject : null });
@@ -329,6 +331,10 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
                     className="mt-4 h-10 w-full bg-fill px-3 text-sm font-medium outline-none focus:bg-fill-2"
                   />
                 ))}
+              {item.voice ? (
+                <VoiceRecorder draftId={item.id} voice={item.voice} notes={item.body} leadName={item.lead.name} />
+              ) : (
+              <>
               <textarea
                 ref={bodyRef}
                 value={edit.body}
@@ -345,6 +351,8 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
                 </span>
               </div>
               {!!liveIssues.length && <p className="mt-2 border-l-2 border-ink pl-3 text-[13px]">{liveIssues.join(". ")}</p>}
+              </>
+              )}
 
               {rewriting && (
                 <form
@@ -368,8 +376,8 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
               )}
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button onClick={approve} disabled={pending || !!liveIssues.length}>
-                  Approve
+                <Button onClick={approve} disabled={pending || !!liveIssues.length || (!!item.voice && !item.voice.audioUrl)}>
+                  {item.voice ? "Approve and send" : "Approve"}
                 </Button>
                 {item.mode === "ai" && !rewriting && (
                   <Button

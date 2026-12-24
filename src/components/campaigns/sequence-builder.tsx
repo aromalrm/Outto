@@ -198,6 +198,8 @@ function summary(s: Step, steps: Step[]): string {
       return `Their newest post, if under ${c.max_age_days} days old`;
     case "add_tag":
       return c.tag ? `Tag: ${c.tag}` : "No tag yet";
+    case "voice_note":
+      return "Recorded by the sender, in their own voice";
     case "invite":
       return c.note ? "With a note" : "No note";
     case "wait_connected":
@@ -294,6 +296,25 @@ function StepEditor({
               Navigator account.
             </span>
           </label>
+        </div>
+      );
+    case "voice_note":
+      return (
+        <div className="space-y-2">
+          <Label htmlFor="vnotes">What to say (for the sender)</Label>
+          <textarea
+            id="vnotes"
+            value={(c.notes as string) ?? ""}
+            maxLength={1000}
+            rows={4}
+            onChange={(e) => set({ notes: e.target.value })}
+            className="w-full resize-y bg-paper p-3 text-sm leading-relaxed outline-none"
+            placeholder="Thank {{first_name|them}} for connecting, mention their post, ask one easy question."
+          />
+          <p className="text-[13px] text-muted">
+            The sender records each voice note themselves, in their own voice, from Approvals (up to a minute). These notes are only a reminder for them and are never sent.
+            Only reaches 1st-degree connections.
+          </p>
         </div>
       );
     case "add_tag":

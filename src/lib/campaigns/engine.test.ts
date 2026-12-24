@@ -147,3 +147,17 @@ describe("new steps", () => {
     expect(msgs).toContain("error:3:Choose the field to check.");
   });
 });
+
+describe("voice notes", () => {
+  const s: Step[] = [{ id: id(1), type: "voice_note", config: { notes: "Thank them" } }];
+  it("reach 1st-degree connections only", () => {
+    expect(nextMove(s, 0, T, { ...facts, connected: true }, T)).toMatchObject({ type: "act" });
+    expect(nextMove(s, 0, T, facts, T)).toMatchObject({ type: "goto", reason: "not_connected" });
+    expect(channelsNeeded(s)).toEqual({ linkedin: true, email: false });
+  });
+  it("warn when not after a connection, and never go through Claude", () => {
+    const msgs = validateSequence(s, { linkedin: true, email: false });
+    expect(msgs.some((m) => m.level === "warning" && m.message.includes("1st-degree"))).toBe(true);
+    expect(msgs.some((m) => m.level === "error")).toBe(false);
+  });
+});
