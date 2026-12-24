@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { BrandStyle } from "@/components/app/brand";
+import { BillingBanner } from "@/components/app/billing-banner";
 import { currentBrand } from "@/lib/brand/brand";
 import { Sidebar } from "@/components/app/sidebar";
 import { UserMenu } from "@/components/app/user-menu";
@@ -24,6 +25,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         }
       />
       <main className="min-w-0 flex-1 px-10 py-8">
+        <Suspense fallback={null}>
+          <BillingBanner />
+        </Suspense>
         <Suspense fallback={<div className="h-10 w-48 bg-fill" />}>{children}</Suspense>
       </main>
     </div>

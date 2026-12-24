@@ -67,11 +67,13 @@ export async function setSenderPaused(form: FormData) {
   const supabase = await createClient();
   // pause only a healthy sender, and resume only a paused one: never mark a sender that needs
   // reconnecting as healthy, or the scheduler would send through a broken account
-  await supabase
+  // (the database refuses a resume while the plan has ended)
+  const { error } = await supabase
     .from("sender_accounts")
     .update({ status: paused ? "paused" : "ok" })
     .eq("id", id)
     .eq("status", paused ? "ok" : "paused");
+  if (error) redirect("/senders?connect_error=" + encodeURIComponent(error.code === "OT003" ? error.message : "Couldn't change the sender."));
   revalidatePath("/senders");
 }
 

@@ -2,7 +2,7 @@ import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { createHostedAuthLink, deleteAccount, getAccount, type UnipileAccount } from "@/lib/unipile";
 import { DEFAULT_LIMITS } from "@/lib/limits";
-import { env } from "@/lib/env";
+import { billingConfigured, env } from "@/lib/env";
 
 export type Channel = "linkedin" | "email";
 
@@ -21,7 +21,13 @@ export class SeatError extends Error {}
 
 /** Why this workspace can't connect another LinkedIn account right now, or null. */
 export async function seatBlocker(workspaceId: string) {
-  const { data, error } = await (await createClient()).rpc("seat_blocker", { p_ws: workspaceId });
+  const supabase = await createClient();
+  // with billing on, LinkedIn accounts need a plan (a trial counts)
+  if (billingConfigured) {
+    const { data: org } = await supabase.from("organizations").select("plan_status").maybeSingle();
+    if (!org || org.plan_status === "none" || org.plan_status === "incomplete") return "Start a plan in Settings → Billing to connect LinkedIn accounts.";
+  }
+  const { data, error } = await supabase.rpc("seat_blocker", { p_ws: workspaceId });
   if (error) throw error;
   return (data as string | null) ?? null;
 }

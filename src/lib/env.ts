@@ -15,6 +15,12 @@ export const env = {
   vercelToken: process.env.VERCEL_API_TOKEN ?? "",
   vercelProjectId: process.env.VERCEL_PROJECT_ID ?? "",
   vercelTeamId: process.env.VERCEL_TEAM_ID ?? "",
+  // billing: one subscription per organization, quantity = LinkedIn seats; tiers and interval live on the Stripe prices
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? "",
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
+  stripePriceMonthly: process.env.STRIPE_PRICE_MONTHLY ?? "",
+  stripePriceAnnual: process.env.STRIPE_PRICE_ANNUAL ?? "",
+  stripeTrialDays: Number(process.env.STRIPE_TRIAL_DAYS ?? 7) || 0,
 };
 
 export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseKey);
@@ -24,3 +30,4 @@ export const hubspotConfigured = Boolean(env.hubspotToken);
 export const anthropicConfigured = Boolean(env.anthropicApiKey);
 export const slackConfigured = /^https:\/\/hooks\.slack\.com\//.test(env.slackWebhookUrl);
 export const vercelDomainsConfigured = Boolean(env.vercelToken && env.vercelProjectId);
+export const billingConfigured = Boolean(env.stripeSecretKey && env.stripeWebhookSecret && env.stripePriceMonthly);

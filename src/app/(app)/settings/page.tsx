@@ -1,13 +1,15 @@
 import { requireUser, requireWorkspace } from "@/lib/session";
 import { WorkspacesPanel, type Seats } from "./workspaces-panel";
 import { BrandPanel, type DomainRow } from "./brand-panel";
+import { BillingPanel } from "./billing-panel";
+import { listPrices } from "@/lib/billing/stripe";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/app/page-header";
 import { Badge } from "@/components/ui/badge";
 import { revokeInvite } from "@/lib/services/actions";
 import { InviteForm } from "./invite-form";
 import { integrationStatus } from "@/lib/integrations";
-import { env, vercelDomainsConfigured } from "@/lib/env";
+import { billingConfigured, env, vercelDomainsConfigured } from "@/lib/env";
 import { InboxWebhooks } from "./inbox-webhooks";
 import { HubspotPanel } from "./hubspot-panel";
 import { loadHubspotPanel } from "@/lib/services/hubspot";
@@ -30,7 +32,10 @@ export default async function SettingsPage() {
     listApiKeys(me.id),
     listClaySubroutines(),
     recentClayRuns(),
-    supabase.from("organizations").select("name, brand_name, brand_accent, brand_logo_url, brand_favicon_url").maybeSingle(),
+    supabase
+      .from("organizations")
+      .select("name, brand_name, brand_accent, brand_logo_url, brand_favicon_url, plan_status, linkedin_seats, plan_interval, plan_renews_at, trial_ends_at, cancel_at, stripe_customer_id")
+      .maybeSingle(),
     me.role === "admin" ? supabase.from("workspace_members").select("user_id, workspace_id") : Promise.resolve({ data: [] as { user_id: string; workspace_id: string }[] }),
     supabase.rpc("seat_usage"),
     me.role === "admin" ? supabase.from("custom_domains").select("hostname, status, dns, detail").order("created_at") : Promise.resolve({ data: [] as DomainRow[] }),
@@ -55,6 +60,33 @@ export default async function SettingsPage() {
               workspaceIds: (access ?? []).filter((a) => a.user_id === u.id).map((a) => a.workspace_id),
             }))}
           />
+        </section>
+      )}
+
+      {me.role === "admin" && (
+        <section id="billing" className="mt-12 scroll-mt-8">
+          <h2 className="display text-[22px]">Billing</h2>
+          {billingConfigured ? (
+            <BillingPanel
+              plan={{
+                status: org?.plan_status ?? "none",
+                seats: org?.linkedin_seats ?? null,
+                used: (seats as Seats | null)?.used ?? 0,
+                interval: org?.plan_interval ?? null,
+                renewsAt: org?.plan_renews_at ?? null,
+                trialEndsAt: org?.trial_ends_at ?? null,
+                cancelAt: org?.cancel_at ?? null,
+                hasCustomer: !!org?.stripe_customer_id,
+              }}
+              prices={await listPrices()}
+              trialDays={env.stripeTrialDays}
+              hasAnnual={!!env.stripePriceAnnual}
+            />
+          ) : (
+            <p className="mt-1 text-[13px] text-muted">
+              Billing is off: LinkedIn seats are unlimited. Set STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and STRIPE_PRICE_MONTHLY to charge per account.
+            </p>
+          )}
         </section>
       )}
 
