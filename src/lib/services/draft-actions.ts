@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/session";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { allRows } from "@/lib/supabase/pages";
 import { checkDraft } from "@/lib/ai/context";
+import { isContentStep, type StepType } from "@/lib/campaigns/steps";
 import { DraftGenerationError } from "@/lib/ai/claude";
 import { generateStepDraft } from "@/lib/ai/drafts";
 import { anthropicConfigured, env } from "@/lib/env";
@@ -25,15 +26,15 @@ export async function approveDraft(input: { id: string; body: string; subject?: 
   // a reply in an email thread keeps the thread's subject
   const threaded = !!(d?.ai_context_snapshot as { threaded?: boolean } | null)?.threaded;
   const subject = threaded ? (d?.subject ?? null) : (input.subject ?? null);
-  if (type === "invite" || type === "message" || type === "email") {
-    const issues = checkDraft(type, body, subject);
+  if (type && isContentStep(type as StepType)) {
+    const issues = checkDraft(type as StepType, body, subject);
     if (issues.length) return { ok: false, error: issues.join(". ") };
   }
   const { data } = await supabase
     .from("drafts")
     .update({
       body,
-      ...(type === "email" && !threaded ? { subject: (subject ?? "").trim().slice(0, 300) } : {}),
+      ...((type === "email" || type === "inmail") && !threaded ? { subject: (subject ?? "").trim().slice(0, 300) } : {}),
       status: "approved",
       reviewed_by: user.id,
       reviewed_at: new Date().toISOString(),
@@ -143,7 +144,7 @@ export async function approveAllForCampaign(form: FormData) {
   const ok = drafts
     .filter((d) => {
       const type = (d.step as unknown as { type: string } | null)?.type;
-      return !(type === "invite" || type === "message" || type === "email") || !checkDraft(type, d.body, d.subject).length;
+      return !(type && isContentStep(type as StepType)) || !checkDraft(type as StepType, d.body, d.subject).length;
     })
     .map((d) => d.id);
   for (let i = 0; i < ok.length; i += 200) {

@@ -5,13 +5,20 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
+  COMMENT_MAX,
   CONDITION_LABEL,
+  FIELD_OPS,
+  FIELD_OP_LABEL,
+  INMAIL_SUBJECT_MAX,
   INVITE_NOTE_MAX,
   STEP_LABEL,
+  STEP_TYPES,
   defaultConfig,
   stepContent,
   validateSequence,
+  type BranchConfig,
   type Content,
+  type ContentStepType,
   type Jump,
   type Step,
   type StepType,
@@ -22,7 +29,10 @@ import { cn } from "@/lib/cn";
 
 type Cfg = Record<string, unknown>;
 
-const ADDABLE: StepType[] = ["view_profile", "invite", "wait_connected", "message", "email", "wait", "branch"];
+const ADDABLE: readonly StepType[] = STEP_TYPES;
+
+/** Lead columns a "field" condition can check; custom CSV columns work too. */
+const FIELD_SUGGESTIONS = ["title", "company", "location", "email", "tags"];
 
 export function SequenceBuilder({
   campaignId,
@@ -184,21 +194,33 @@ function summary(s: Step, steps: Step[]): string {
   switch (s.type) {
     case "view_profile":
       return "Visit their profile as a warm touch";
+    case "like_post":
+      return `Their newest post, if under ${c.max_age_days} days old`;
+    case "add_tag":
+      return c.tag ? `Tag: ${c.tag}` : "No tag yet";
     case "invite":
       return c.note ? "With a note" : "No note";
     case "wait_connected":
       return `Up to ${c.timeout_days} days, then ${jumpLabel(c.on_timeout as Jump, steps)}`;
     case "wait":
       return `${c.days} day${c.days === 1 ? "" : "s"}`;
-    case "branch":
-      return `If ${CONDITION_LABEL[c.condition as keyof typeof CONDITION_LABEL].toLowerCase()}, continue; else ${jumpLabel(c.if_false as Jump, steps)}`;
+    case "branch": {
+      const b = c as unknown as BranchConfig;
+      return `If ${conditionText(b)}: ${jumpLabel(b.if_true ?? { to: "next" }, steps)}; else ${jumpLabel(b.if_false, steps)}`;
+    }
     default: {
       const content = stepContent(s);
       if (!content) return "";
       if (content.content.mode === "ai") return `AI: ${content.content.prompt || "no instructions yet"}`;
-      return (s.type === "email" ? `${(c.subject as string) || "No subject"} · ` : "") + content.content.template.replace(/\s+/g, " ");
+      return (s.type === "email" || s.type === "inmail" ? `${(c.subject as string) || "No subject"} · ` : "") + content.content.template.replace(/\s+/g, " ");
     }
   }
+}
+
+function conditionText(b: BranchConfig) {
+  if (b.condition !== "field") return CONDITION_LABEL[b.condition].toLowerCase();
+  const op = FIELD_OP_LABEL[b.op ?? "is_set"];
+  return `${b.field || "a field"} ${op}${b.op === "equals" || b.op === "contains" ? ` "${b.value}"` : ""}`;
 }
 
 function jumpLabel(j: Jump, steps: Step[]) {
@@ -226,7 +248,62 @@ function StepEditor({
 
   switch (step.type) {
     case "view_profile":
-      return <p className="text-sm text-muted">Opens their LinkedIn profile, so your name shows up in their &ldquo;who viewed&rdquo; list before you reach out. Counts against the daily profile-view limit.</p>;
+      return (
+        <p className="text-sm text-muted">
+          Opens their LinkedIn profile, so your name shows up in their &ldquo;who viewed&rdquo; list before you reach out. Also learns whether they have an Open Profile (free InMail).
+          Counts against the daily profile-view limit.
+        </p>
+      );
+    case "like_post":
+      return (
+        <div className="space-y-4">
+          <NumberField label="Only if their newest post is under (days old)" value={c.max_age_days as number} min={1} max={365} onChange={(n) => set({ max_age_days: n })} />
+          <p className="text-[13px] text-muted">Likes their newest post of their own (not a repost). If they haven&apos;t posted recently, the step is skipped. Counts against the daily like limit.</p>
+        </div>
+      );
+    case "comment_post":
+      return (
+        <div className="space-y-4">
+          <NumberField label="Only if their newest post is under (days old)" value={c.max_age_days as number} min={1} max={365} onChange={(n) => set({ max_age_days: n })} />
+          <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} max={COMMENT_MAX} campaignId={campaignId} kind="comment_post" position={[index + 1, steps.length]} />
+          <p className="text-[13px] text-muted">
+            Public, under their newest post. An AI comment is only posted on the post Claude read; if they posted something newer meanwhile, the step is skipped. Every comment waits for
+            approval.
+          </p>
+        </div>
+      );
+    case "inmail":
+      return (
+        <div className="space-y-4">
+          <div>
+            <Label htmlFor="isubject">Subject</Label>
+            <Input
+              id="isubject"
+              value={(c.subject as string) ?? ""}
+              maxLength={INMAIL_SUBJECT_MAX}
+              onChange={(e) => set({ subject: e.target.value })}
+              className="bg-paper"
+              placeholder={(c.content as Content)?.mode === "ai" ? "Leave empty to let Claude write it" : "Quick question, {{first_name|there}}"}
+            />
+          </div>
+          <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} subject={c.subject as string} kind="inmail" position={[index + 1, steps.length]} />
+          <label className="flex items-start gap-2 text-[13px]">
+            <input type="checkbox" className="mt-0.5 accent-ink" checked={!!c.open_profile_only} onChange={(e) => set({ open_profile_only: e.target.checked })} />
+            <span>
+              Only send to Open Profiles (free, no InMail credits). Others skip this step. Needs a View profile step earlier. Turn off to use paid InMail credits from a Premium or Sales
+              Navigator account.
+            </span>
+          </label>
+        </div>
+      );
+    case "add_tag":
+      return (
+        <div className="space-y-2">
+          <Label htmlFor="tag">Tag</Label>
+          <Input id="tag" value={(c.tag as string) ?? ""} maxLength={40} onChange={(e) => set({ tag: e.target.value })} className="bg-paper" placeholder="e.g. warm, viewed-pricing" />
+          <p className="text-[13px] text-muted">Adds the tag to the lead when they reach this step. Filter leads by it, or check it later with a condition.</p>
+        </div>
+      );
     case "invite": {
       const note = c.note as Content | null;
       return (
@@ -258,12 +335,13 @@ function StepEditor({
       );
     case "wait":
       return <NumberField label="Wait (days)" value={c.days as number} min={1} max={60} onChange={(n) => set({ days: n })} />;
-    case "branch":
+    case "branch": {
+      const b = c as unknown as Partial<BranchConfig>;
       return (
         <div className="grid grid-cols-2 gap-4">
-          <div>
-            <Label htmlFor="cond">Continue if</Label>
-            <Select id="cond" value={c.condition as string} onChange={(e) => set({ condition: e.target.value })}>
+          <div className="col-span-2">
+            <Label htmlFor="cond">If</Label>
+            <Select id="cond" value={b.condition} className="bg-paper" onChange={(e) => set({ condition: e.target.value })}>
               {Object.entries(CONDITION_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
@@ -271,9 +349,42 @@ function StepEditor({
               ))}
             </Select>
           </div>
-          <JumpField label="Otherwise" value={c.if_false as Jump} index={index} steps={steps} onChange={(j) => set({ if_false: j })} />
+          {b.condition === "field" && (
+            <div className="col-span-2 grid grid-cols-3 gap-2">
+              <div>
+                <Label htmlFor="field">Field</Label>
+                <Input id="field" list="lead-fields" value={b.field ?? ""} maxLength={80} onChange={(e) => set({ field: e.target.value })} className="bg-paper" placeholder="title" />
+                <datalist id="lead-fields">
+                  {FIELD_SUGGESTIONS.map((f) => (
+                    <option key={f} value={f} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <Label htmlFor="op">Check</Label>
+                <Select id="op" value={b.op ?? "is_set"} className="bg-paper" onChange={(e) => set({ op: e.target.value })}>
+                  {FIELD_OPS.map((o) => (
+                    <option key={o} value={o}>
+                      {FIELD_OP_LABEL[o]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              {(b.op === "equals" || b.op === "contains") && (
+                <div>
+                  <Label htmlFor="val">Value</Label>
+                  <Input id="val" value={b.value ?? ""} maxLength={200} onChange={(e) => set({ value: e.target.value })} className="bg-paper" />
+                </div>
+              )}
+            </div>
+          )}
+          <JumpField label="If yes" value={b.if_true ?? { to: "next" }} index={index} steps={steps} onChange={(j) => set({ if_true: j })} />
+          <JumpField label="If no" value={b.if_false ?? { to: "end" }} index={index} steps={steps} onChange={(j) => set({ if_false: j })} />
+          {b.condition === "opened_message" && <p className="col-span-2 text-[13px] text-muted">Uses LinkedIn&apos;s read receipt on the last message you sent them. If they turned receipts off, this is &ldquo;no&rdquo;.</p>}
+          {b.condition === "open_profile" && <p className="col-span-2 text-[13px] text-muted">Known after a View profile step. Open Profiles can get InMail for free.</p>}
         </div>
       );
+    }
     case "message":
       return <ContentEditor value={c.content as Content} onChange={(v) => set({ content: v })} campaignId={campaignId} kind="message" position={[index + 1, steps.length]} />;
     case "email":
@@ -349,7 +460,7 @@ function ContentEditor({
   max?: number;
   campaignId: string;
   subject?: string;
-  kind: "invite" | "message" | "email";
+  kind: ContentStepType;
   position: [number, number];
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -439,7 +550,7 @@ function AiPreview({
 }: {
   instructions: string;
   campaignId: string;
-  kind: "invite" | "message" | "email";
+  kind: ContentStepType;
   position: [number, number];
   subject?: string;
 }) {

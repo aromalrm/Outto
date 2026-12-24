@@ -84,3 +84,66 @@ describe("seats", () => {
     expect(buildSeats(senders, { linkedin: true, email: false })).toHaveLength(2);
   });
 });
+
+describe("conditions with yes/no paths", () => {
+  const branch = (cfg: Record<string, unknown>): Step[] => [
+    { id: id(1), type: "branch", config: { if_true: { to: "step", step_id: id(3) }, if_false: { to: "next" }, ...cfg } },
+    { id: id(2), type: "like_post", config: {} },
+    { id: id(3), type: "inmail", config: { subject: "Hi", content: { mode: "template", template: "Hi", prompt: "" }, open_profile_only: true } },
+  ];
+
+  it("takes the yes path and the no path", () => {
+    const s = branch({ condition: "open_profile" });
+    expect(nextMove(s, 0, T, { ...facts, openProfile: true }, T)).toMatchObject({ type: "goto", index: 2 });
+    expect(nextMove(s, 0, T, { ...facts, openProfile: null }, T)).toMatchObject({ type: "goto", index: 1 });
+  });
+
+  it("keeps old branches working: yes continues by default", () => {
+    const old: Step[] = [{ id: id(1), type: "branch", config: { condition: "has_email", if_false: { to: "end" } } }, ...seq];
+    expect(nextMove(old, 0, T, facts, T)).toMatchObject({ type: "goto", index: 1 });
+    expect(nextMove(old, 0, T, { ...facts, hasEmail: false }, T)).toEqual({ type: "complete" });
+  });
+
+  it("checks read receipts and lead fields", () => {
+    expect(nextMove(branch({ condition: "opened_message" }), 0, T, { ...facts, openedMessage: true }, T)).toMatchObject({ index: 2 });
+    expect(nextMove(branch({ condition: "opened_message" }), 0, T, { ...facts, openedMessage: null }, T)).toMatchObject({ index: 1 });
+    const f = { ...facts, fields: { title: "VP Sales", tags: ["warm"], industry: "" } };
+    expect(nextMove(branch({ condition: "field", field: "title", op: "contains", value: "sales" }), 0, T, f, T)).toMatchObject({ index: 2 });
+    expect(nextMove(branch({ condition: "field", field: "tags", op: "equals", value: "Warm" }), 0, T, f, T)).toMatchObject({ index: 2 });
+    expect(nextMove(branch({ condition: "field", field: "industry", op: "not_set" }), 0, T, f, T)).toMatchObject({ index: 2 });
+    expect(nextMove(branch({ condition: "field", field: "missing", op: "is_set" }), 0, T, f, T)).toMatchObject({ index: 1 });
+  });
+
+  it("sends Open-Profile-only InMails only to Open Profiles", () => {
+    const s = branch({ condition: "connected" });
+    expect(nextMove(s, 2, T, { ...facts, openProfile: true }, T)).toMatchObject({ type: "act" });
+    expect(nextMove(s, 2, T, { ...facts, openProfile: false }, T)).toMatchObject({ type: "goto", reason: "not_open_profile" });
+  });
+});
+
+describe("new steps", () => {
+  it("acts on likes, comments and tags, and needs LinkedIn for post steps", () => {
+    const s: Step[] = [
+      { id: id(1), type: "like_post", config: {} },
+      { id: id(2), type: "comment_post", config: { content: { mode: "ai", template: "", prompt: "Ask about it" } } },
+      { id: id(3), type: "add_tag", config: { tag: "warm" } },
+    ];
+    expect(nextMove(s, 0, T, facts, T)).toMatchObject({ type: "act" });
+    expect(nextMove(s, 1, T, { ...facts, hasLinkedin: false }, T)).toMatchObject({ type: "goto", reason: "no_linkedin" });
+    expect(nextMove(s, 2, T, { ...facts, hasLinkedin: false }, T)).toMatchObject({ type: "act" });
+    expect(channelsNeeded(s)).toEqual({ linkedin: true, email: false });
+  });
+
+  it("validates new steps", () => {
+    const s: Step[] = [
+      { id: id(1), type: "add_tag", config: { tag: " " } },
+      { id: id(2), type: "inmail", config: { subject: "", content: { mode: "template", template: "Hi", prompt: "" }, open_profile_only: true } },
+      { id: id(3), type: "branch", config: { condition: "field", field: "", if_false: { to: "end" } } },
+    ];
+    const msgs = validateSequence(s, { linkedin: true, email: false }).map((i) => `${i.level}:${i.step}:${i.message}`);
+    expect(msgs.some((m) => m.startsWith("error:1:"))).toBe(true); // tag can't be blank
+    expect(msgs).toContain("error:2:Add a subject.");
+    expect(msgs.some((m) => m.startsWith("warning:2:Open Profile"))).toBe(true);
+    expect(msgs).toContain("error:3:Choose the field to check.");
+  });
+});

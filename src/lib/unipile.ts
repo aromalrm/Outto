@@ -120,6 +120,10 @@ export type UnipileProfile = {
   headline?: string;
   location?: string;
   network_distance?: "FIRST_DEGREE" | "SECOND_DEGREE" | "THIRD_DEGREE" | "OUT_OF_NETWORK" | string;
+  is_open_profile?: boolean;
+  open_profile?: boolean;
+  is_premium?: boolean;
+  premium?: boolean;
 };
 
 /** Profile lookup by public id or provider id. LinkedIn records it as a profile view. */
@@ -138,6 +142,54 @@ export function getLinkedinProfileFull(accountId: string, identifier: string, si
 export function listLinkedinPosts(accountId: string, providerId: string, limit = 5, signal?: AbortSignal) {
   const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
   return call<{ items: Record<string, unknown>[] }>(`/users/${encodeURIComponent(providerId)}/posts?${q}`, { signal });
+}
+
+/** A member's post as Unipile v1 lists it. `social_id` is the id every post action needs. */
+export type UnipilePost = {
+  id?: string;
+  social_id?: string;
+  text?: string;
+  parsed_datetime?: string;
+  date?: string;
+  is_repost?: boolean;
+  share_url?: string;
+  author?: { public_identifier?: string | null; id?: string | null; name?: string; is_company?: boolean };
+};
+
+/** Likes a post (or a comment on it). Use the post's `social_id`. */
+export function reactToPost(accountId: string, socialId: string, reaction: "like" | "celebrate" | "support" | "love" | "insightful" | "funny" = "like") {
+  return call<{ object?: string }>("/posts/reaction", {
+    method: "POST",
+    body: JSON.stringify({ account_id: accountId, post_id: socialId, reaction_type: reaction }),
+  });
+}
+
+/** Comments on a post, or replies to one of its comments. Use the post's `social_id`. */
+export function commentOnPost(accountId: string, socialId: string, text: string, replyToCommentId?: string | null) {
+  return call<{ object?: string; comment_id?: string }>(`/posts/${encodeURIComponent(socialId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ account_id: accountId, text, ...(replyToCommentId ? { comment_id: replyToCommentId } : {}) }),
+  });
+}
+
+/**
+ * Sends an InMail through the classic LinkedIn API. To an Open Profile it uses no credits;
+ * otherwise it needs a Premium account with InMail credits.
+ */
+export function sendLinkedinInMail(accountId: string, providerId: string, subject: string, text: string) {
+  const form = new FormData();
+  form.set("account_id", accountId);
+  form.append("attendees_ids", providerId);
+  form.set("text", text);
+  if (subject.trim()) form.set("subject", subject.trim());
+  form.set("linkedin[api]", "classic");
+  form.set("linkedin[inmail]", "true");
+  return call<{ object?: string; chat_id?: string; message_id?: string }>("/chats", { method: "POST", body: form });
+}
+
+/** LinkedIn's weekly invitation limit (or a similar volume cap) as Unipile reports it. */
+export function isLinkedinLimitError(err: unknown) {
+  return err instanceof UnipileError && err.status === 422 && /limit_exceeded|limit exceeded|weekly limit|too many/i.test(err.message);
 }
 
 export function sendLinkedinInvite(accountId: string, providerId: string, message?: string | null) {
@@ -198,6 +250,8 @@ export type UnipileChat = {
 
 export type UnipileMessage = {
   id: string;
+  /** read receipt: 1 once the other side has seen it (LinkedIn) */
+  seen?: 0 | 1 | boolean;
   chat_id: string;
   provider_id?: string;
   text: string | null;

@@ -1,7 +1,52 @@
-import { StepConfig, type Jump, type Step } from "./steps";
+import { STEP_CHANNEL, StepConfig, type BranchConfig, type Jump, type Step } from "./steps";
 
 /** What the scheduler knows about a lead when deciding the next move. */
-export type Facts = { connected: boolean; hasEmail: boolean; hasLinkedin: boolean };
+export type Facts = {
+  connected: boolean;
+  hasEmail: boolean;
+  hasLinkedin: boolean;
+  /** Known only after a profile view; unknown counts as "no". */
+  openProfile?: boolean | null;
+  /** Read receipt on the last LinkedIn message we sent; loaded only when a condition needs it. */
+  openedMessage?: boolean | null;
+  /** Lead columns and custom properties, for "field" conditions. */
+  fields?: Record<string, unknown>;
+};
+
+/** True when a "field" condition holds. Text comparisons ignore case and surrounding spaces. */
+export function fieldMatches(c: Pick<BranchConfig, "field" | "op" | "value">, fields: Record<string, unknown> = {}) {
+  const raw = fields[c.field.trim()];
+  const text = raw === null || raw === undefined ? "" : Array.isArray(raw) ? raw.join(", ") : String(raw);
+  const v = text.trim().toLowerCase();
+  const want = c.value.trim().toLowerCase();
+  switch (c.op) {
+    case "is_set":
+      return v !== "";
+    case "not_set":
+      return v === "";
+    case "equals":
+      return Array.isArray(raw) ? raw.some((x) => String(x).trim().toLowerCase() === want) : v === want;
+    case "contains":
+      return want !== "" && v.includes(want);
+  }
+}
+
+export function conditionHolds(c: BranchConfig, facts: Facts) {
+  switch (c.condition) {
+    case "connected":
+      return facts.connected;
+    case "has_email":
+      return facts.hasEmail;
+    case "has_linkedin":
+      return facts.hasLinkedin;
+    case "opened_message":
+      return facts.openedMessage === true;
+    case "open_profile":
+      return facts.openProfile === true;
+    case "field":
+      return fieldMatches(c, facts.fields);
+  }
+}
 
 export type Move =
   | { type: "complete" }
@@ -42,11 +87,20 @@ export function nextMove(steps: Step[], index: number, enteredAt: Date, facts: F
     }
     case "branch": {
       const c = StepConfig.branch.parse(step.config);
-      const ok = c.condition === "connected" ? facts.connected : c.condition === "has_email" ? facts.hasEmail : facts.hasLinkedin;
-      return ok ? { type: "goto", index: index + 1, reason: "branch_true" } : resolve(c.if_false, index, steps);
+      return conditionHolds(c, facts) ? resolve(c.if_true, index, steps) : resolve(c.if_false, index, steps);
     }
+    case "add_tag":
+      return { type: "act", step, index };
     case "view_profile":
+    case "like_post":
+    case "comment_post":
       return facts.hasLinkedin ? { type: "act", step, index } : { type: "goto", index: index + 1, reason: "no_linkedin" };
+    case "inmail": {
+      if (!facts.hasLinkedin) return { type: "goto", index: index + 1, reason: "no_linkedin" };
+      const c = StepConfig.inmail.parse(step.config);
+      if (c.open_profile_only && facts.openProfile !== true) return { type: "goto", index: index + 1, reason: "not_open_profile" };
+      return { type: "act", step, index };
+    }
     case "invite":
       if (!facts.hasLinkedin) return { type: "goto", index: index + 1, reason: "no_linkedin" };
       if (facts.connected) return { type: "goto", index: index + 1, reason: "already_connected" };
@@ -90,7 +144,7 @@ export function buildSeats(senders: { id: string; owner_user_id: string; channel
 
 export function channelsNeeded(steps: Step[]) {
   return {
-    linkedin: steps.some((s) => ["view_profile", "invite", "wait_connected", "message"].includes(s.type)),
+    linkedin: steps.some((s) => STEP_CHANNEL[s.type] === "linkedin"),
     email: steps.some((s) => s.type === "email"),
   };
 }

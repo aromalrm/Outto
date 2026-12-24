@@ -7,7 +7,7 @@ import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { DraftGenerationError } from "@/lib/ai/claude";
 import { previewContext, writeDraft } from "@/lib/ai/drafts";
 import { anthropicConfigured, env } from "@/lib/env";
-import { STEP_CHANNEL, STEP_TYPES, StepConfig, type StepType } from "@/lib/campaigns/steps";
+import { CONTENT_STEPS, STEP_CHANNEL, STEP_TYPES, StepConfig, type ContentStepType, type StepType } from "@/lib/campaigns/steps";
 import { leadVars, type TemplateVars } from "@/lib/campaigns/template";
 import { safeSearch } from "@/lib/services/leads";
 
@@ -59,7 +59,7 @@ export async function previewLeads(q: string, campaignId?: string): Promise<Prev
 export async function previewAiStep(input: {
   campaignId: string;
   leadId: string;
-  stepType: "invite" | "message" | "email";
+  stepType: ContentStepType;
   instructions: string;
   stepNumber: number;
   stepCount: number;
@@ -70,7 +70,7 @@ export async function previewAiStep(input: {
     .object({
       campaignId: z.uuid(),
       leadId: z.uuid(),
-      stepType: z.enum(["invite", "message", "email"]),
+      stepType: z.enum(CONTENT_STEPS),
       instructions: z.string().max(4000),
       stepNumber: z.number().int().min(1).max(100),
       stepCount: z.number().int().min(1).max(100),

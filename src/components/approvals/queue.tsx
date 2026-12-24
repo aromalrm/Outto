@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { checkDraft } from "@/lib/ai/check";
-import { INVITE_NOTE_MAX } from "@/lib/campaigns/steps";
+import { INVITE_NOTE_MAX, isContentStep } from "@/lib/campaigns/steps";
 import type { QueueFilter, QueueItem } from "@/lib/services/approvals";
 import { approveDraft, discardDraft, regenerateDraft, writeDraftNow } from "@/lib/services/draft-actions";
 
@@ -68,7 +68,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
   const edit = useMemo(() => (item ? (edits[item.id] ?? { body: item.body, subject: item.subject ?? "" }) : null), [item, edits]);
   const liveIssues = useMemo(
     () =>
-      item && edit && item.status === "awaiting_review" && (item.stepType === "invite" || item.stepType === "message" || item.stepType === "email")
+      item && edit && item.status === "awaiting_review" && isContentStep(item.stepType)
         ? checkDraft(item.stepType, edit.body, item.threaded ? item.subject : edit.subject)
         : [],
     [item, edit],
@@ -103,7 +103,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
     if (!item || !edit || item.status !== "awaiting_review" || pending) return;
     if (liveIssues.length) return setError(`Fix before approving: ${liveIssues.join(". ")}`);
     start(async () => {
-      const r = await approveDraft({ id: item.id, body: edit.body, subject: item.stepType === "email" && !item.threaded ? edit.subject : null });
+      const r = await approveDraft({ id: item.id, body: edit.body, subject: (item.stepType === "email" || item.stepType === "inmail") && !item.threaded ? edit.subject : null });
       if (r.ok) done(item.id, `Approved: ${item.lead.name}`);
       else setError(r.error);
     });
@@ -314,7 +314,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
 
           {item.status === "awaiting_review" ? (
             <>
-              {item.stepType === "email" &&
+              {(item.stepType === "email" || item.stepType === "inmail") &&
                 (item.threaded ? (
                   <div className="mt-4 text-[13px]">
                     <span className="font-medium">{item.subject}</span>
@@ -335,7 +335,7 @@ export function ApprovalQueue({ items: fromServer, filter, now }: { items: Queue
                 onChange={(e) => setEdit({ body: e.target.value })}
                 aria-label="Message"
                 rows={Math.max(6, Math.min(16, edit.body.split("\n").length + 2))}
-                className={cn("mt-2 w-full resize-y bg-fill p-3 text-sm leading-relaxed outline-none focus:bg-fill-2", item.stepType !== "email" && "mt-4")}
+                className={cn("mt-2 w-full resize-y bg-fill p-3 text-sm leading-relaxed outline-none focus:bg-fill-2", item.stepType !== "email" && item.stepType !== "inmail" && "mt-4")}
               />
               <div className="mt-1 flex justify-between text-[12px] text-muted">
                 <span>{item.rationale && <>Why: {item.rationale}</>}</span>

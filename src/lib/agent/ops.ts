@@ -91,13 +91,17 @@ const Step = z.object({
 
 const STEP_HELP = [
   "Steps run in order. Config by type:",
-  "view_profile {};",
+  "view_profile {} (also learns whether they have an Open Profile);",
+  "like_post { max_age_days: 1-365 } (likes their newest own post; skipped if none is that recent);",
+  "comment_post { content: Content, max_age_days: 1-365 } (public comment on their newest own post, up to 1250 characters);",
   "invite { note: null | Content } (note up to 300 characters);",
   "wait_connected { timeout_days: 1-60, on_timeout: Jump };",
-  "message { content: Content };",
+  "message { content: Content } (1st-degree connections only);",
+  "inmail { subject: string, content: Content, open_profile_only: boolean } (open_profile_only: true sends only free InMails to Open Profiles and skips everyone else; needs a view_profile step first);",
   "email { subject: string, content: Content, new_thread: boolean } (an AI email with an empty subject gets one from Claude);",
   "wait { days: 1-60 };",
-  "branch { condition: 'connected' | 'has_email' | 'has_linkedin', if_false: Jump }.",
+  "branch { condition: 'connected' | 'has_email' | 'has_linkedin' | 'opened_message' | 'open_profile' | 'field', field?: string, op?: 'is_set' | 'not_set' | 'equals' | 'contains', value?: string, if_true: Jump, if_false: Jump } (field: a lead column such as title, location, company, email, tags, or a custom property);",
+  "add_tag { tag: string } (adds a tag to the lead; no LinkedIn action).",
   "Content = { mode: 'template', template: 'Hi {{first_name|there}}, …' } or { mode: 'ai', prompt: 'what this message should do' }.",
   "Jump = { to: 'next' } | { to: 'end' } | { to: 'step', step_id }. Give steps ids to jump to them.",
 ].join(" ");

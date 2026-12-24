@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Limits } from "@/lib/limits";
-import { StepConfig, stepContent, type Step } from "@/lib/campaigns/steps";
+import { StepConfig, isContentStep, stepContent, type Step } from "@/lib/campaigns/steps";
 import type { Brief } from "@/lib/campaigns/brief";
 import { leadVars, renderTemplate } from "@/lib/campaigns/template";
 import { DEFAULT_WINDOW, inWindow, nextSlot, periodStarts, type SendingWindow } from "@/lib/campaigns/window";
@@ -152,7 +152,7 @@ export async function loadDraftContext(db: Db, draftId: string, opts: { now?: Da
   const index = seq.findIndex((s) => s.id === d.step_id);
   const step = seq[index];
   const content = step ? stepContent(step) : null;
-  if (!step || !content || !["invite", "message", "email"].includes(step.type)) throw new DraftGenerationError("Step not found or has no message", false);
+  if (!step || !content || !isContentStep(step.type)) throw new DraftGenerationError("Step not found or has no message", false);
   if (content.content.mode !== "ai") throw new DraftGenerationError("Step uses a template, not AI", false);
   const lead = leadRow as unknown as LeadRow | null;
   if (!lead) throw new DraftGenerationError("Lead not found", false);
@@ -180,6 +180,12 @@ export async function loadDraftContext(db: Db, draftId: string, opts: { now?: Da
       subjectFixed = replySubject(root);
       threaded = true;
     } else if (cfg.subject.trim()) {
+      const r = renderTemplate(cfg.subject, leadVars(lead, { full_name: senderName }));
+      if (!r.missing.length && r.text.trim()) subjectFixed = r.text.trim();
+    }
+  } else if (step.type === "inmail") {
+    const cfg = StepConfig.inmail.parse(step.config);
+    if (cfg.subject.trim()) {
       const r = renderTemplate(cfg.subject, leadVars(lead, { full_name: senderName }));
       if (!r.missing.length && r.text.trim()) subjectFixed = r.text.trim();
     }
@@ -228,7 +234,7 @@ export async function previewContext(
   ]);
   const lead = leadRow as unknown as LeadRow | null;
   if (!lead) throw new DraftGenerationError("Lead not found", false);
-  const subj = opts.stepType === "email" && opts.subject?.trim() ? renderTemplate(opts.subject, leadVars(lead, { full_name: opts.senderName })) : null;
+  const subj = (opts.stepType === "email" || opts.stepType === "inmail") && opts.subject?.trim() ? renderTemplate(opts.subject, leadVars(lead, { full_name: opts.senderName })) : null;
   return {
     subjectFixed: subj && !subj.missing.length && subj.text.trim() ? subj.text.trim() : null,
     stepType: opts.stepType,
@@ -250,7 +256,7 @@ export async function previewContext(
 /** Calls Claude for the context, with one retry for an over-long invite note that keeps any reviewer instruction. */
 export async function writeDraft(ctx: DraftContext) {
   let out = await generateDraft(buildDraftPrompt(ctx));
-  const subjectOf = (o: { subject: string | null }) => (ctx.stepType !== "email" ? null : (ctx.subjectFixed ?? o.subject));
+  const subjectOf = (o: { subject: string | null }) => (ctx.stepType !== "email" && ctx.stepType !== "inmail" ? null : (ctx.subjectFixed ?? o.subject));
   let issues = checkDraft(ctx.stepType, out.body, subjectOf(out));
   if (issues.some((i) => i.startsWith("Over"))) {
     const tooLong = `Too long: ${out.body.length} characters. Keep it under 280 characters.`;

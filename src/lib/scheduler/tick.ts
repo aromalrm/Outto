@@ -1,19 +1,26 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
 import { settle, type Facts } from "@/lib/campaigns/engine";
-import { StepConfig, stepContent, type Step } from "@/lib/campaigns/steps";
+import { StepConfig, isContentStep, stepContent, type Step } from "@/lib/campaigns/steps";
 import { leadVars, renderTemplate } from "@/lib/campaigns/template";
 import { DEFAULT_WINDOW, inWindow, periodStarts, type SendingWindow } from "@/lib/campaigns/window";
 import {
   UnipileError,
+  commentOnPost,
   definitelyNotSent,
   getLinkedinProfile,
+  isLinkedinLimitError,
+  listChatMessages,
+  listLinkedinPosts,
   listLinkedinRelations,
+  reactToPost,
   sendEmail,
+  sendLinkedinInMail,
   sendLinkedinInvite,
   sendLinkedinMessage,
+  type UnipilePost,
 } from "@/lib/unipile";
-import { MAX_ATTEMPTS, capsFor, publicIdFromUrl, randomGap, replySubject, retryDelayMinutes, textToHtml } from "./pure";
+import { MAX_ATTEMPTS, capsFor, latestOwnPost, postForComment, publicIdFromUrl, randomGap, replySubject, retryDelayMinutes, textToHtml } from "./pure";
 import { threadSubject } from "./thread";
 import { recordSent } from "@/lib/inbox/ingest";
 import { emailChatKey } from "@/lib/inbox/parse";
@@ -56,10 +63,53 @@ type Lead = {
   email: string | null;
   linkedin_url: string | null;
   linkedin_provider_id: string | null;
+  profile: Record<string, unknown> | null;
+  properties: Record<string, unknown> | null;
+  tags: string[] | null;
+  recent_posts: { items?: { url?: string | null }[] } | null;
   company: { name: string | null } | null;
 };
 
-const LEAD_COLS = "id, full_name, first_name, last_name, title, location, email, linkedin_url, linkedin_provider_id, company:companies(name)";
+const LEAD_COLS =
+  "id, full_name, first_name, last_name, title, location, email, linkedin_url, linkedin_provider_id, profile, properties, tags, recent_posts, company:companies(name)";
+
+/** Actions that are harmless to repeat if a send was interrupted: LinkedIn refuses a second invite, a second like changes nothing. */
+const RETRY_SAFE = new Set(["invite", "like_post", "view_profile"]);
+/** How long invites stay paused after LinkedIn's weekly invitation limit; it resets on a rolling window. */
+const INVITE_PAUSE_MS = 72 * 3_600_000;
+
+/** Lead columns and custom properties a "field" condition can read. Custom properties don't override columns. */
+export function leadFields(lead: Lead) {
+  return {
+    ...(lead.properties ?? {}),
+    title: lead.title,
+    location: lead.location,
+    email: lead.email,
+    company: lead.company?.name ?? null,
+    tags: lead.tags ?? [],
+  } as Record<string, unknown>;
+}
+
+/** Read receipt on the last LinkedIn message the sender sent this lead; null when there is none or it can't be read. */
+async function openedLastMessage(db: Db, senderId: string, leadId: string) {
+  const { data: conv } = await db
+    .from("conversations")
+    .select("unipile_chat_id")
+    .eq("sender_id", senderId)
+    .eq("lead_id", leadId)
+    .eq("channel", "linkedin")
+    .not("unipile_chat_id", "is", null)
+    .order("last_message_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!conv?.unipile_chat_id) return null;
+  const { items } = await listChatMessages(conv.unipile_chat_id, { limit: 20 });
+  const ours = items
+    .filter((m) => (m.is_sender === true || m.is_sender === 1) && !m.is_event)
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))[0];
+  if (!ours || ours.seen === undefined) return null;
+  return ours.seen === true || ours.seen === 1;
+}
 const isDup = (e: { code?: string } | null) => e?.code === "23505";
 
 async function stepsFor(db: Db, campaignIds: string[]) {
@@ -182,10 +232,16 @@ async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
         await db.from("enrollments").update({ status: "stopped", stop_reason: "lead_deleted" }).eq("id", e.id);
         continue;
       }
+      const needsReceipt = seq
+        .slice(e.current_step)
+        .some((s) => s.type === "branch" && (s.config as { condition?: string }).condition === "opened_message");
       const facts: Facts = {
         connected: !!e.connected_at,
         hasEmail: !!lead.email,
         hasLinkedin: !!(lead.linkedin_url || lead.linkedin_provider_id),
+        openProfile: typeof lead.profile?.is_open_profile === "boolean" ? (lead.profile.is_open_profile as boolean) : null,
+        openedMessage: needsReceipt && e.sender_id ? await openedLastMessage(db, e.sender_id, lead.id).catch(() => null) : null,
+        fields: leadFields(lead),
       };
       const r = settle(seq, e.current_step, new Date(e.step_entered_at), facts, now);
       const base = { current_step: r.index, step_entered_at: r.enteredAt.toISOString() };
@@ -217,6 +273,18 @@ async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
       if (r.move.type !== "act") continue;
 
       const step = r.move.step;
+      if (step.type === "add_tag") {
+        // internal: no task, no sender needed
+        const { tag } = StepConfig.add_tag.parse(step.config);
+        const { error: tagErr } = await db.rpc("add_lead_tag", { p_lead: lead.id, p_tag: tag });
+        if (tagErr) throw new Error(tagErr.message);
+        await db
+          .from("enrollments")
+          .update({ current_step: r.index + 1, step_entered_at: now.toISOString(), status: "active", next_run_at: now.toISOString() })
+          .eq("id", e.id);
+        await db.from("events").insert({ type: "lead.tagged", lead_id: lead.id, campaign_id: e.campaign_id, payload: { tag, step_id: step.id } });
+        continue;
+      }
       const senderId = step.type === "email" ? e.email_sender_id : e.sender_id;
       if (!senderId) {
         await db.from("enrollments").update({ ...base, status: "failed", stop_reason: "no_sender" }).eq("id", e.id);
@@ -233,7 +301,8 @@ async function advanceEnrollments(db: Db, now: Date, report: TickReport) {
         }
         if (made.created) report.drafts++;
       } else {
-        const action = step.type === "view_profile" ? "view_profile" : "invite";
+        // steps without words to approve: the task action is the step type (view_profile, like_post, invite)
+        const action = step.type;
         const { error: tErr } = await db.from("tasks").insert({
           enrollment_id: e.id,
           sender_id: senderId,
@@ -277,7 +346,12 @@ async function queueApprovedDrafts(db: Db, now: Date, report: TickReport) {
       await db.from("drafts").update({ status: "discarded", error: "step removed" }).eq("id", d.id);
       continue;
     }
-    const action = step.type === "email" ? "email" : step.type === "message" ? "message" : "invite";
+    if (!isContentStep(step.type)) {
+      await db.from("drafts").update({ status: "discarded", error: "step no longer sends a message" }).eq("id", d.id);
+      continue;
+    }
+    // content steps: the task action is the step type (invite, message, inmail, comment_post, email)
+    const action = step.type;
     const senderId = action === "email" ? e.email_sender_id : e.sender_id;
     if (!senderId) continue;
     const { error } = await db.from("tasks").insert({
@@ -312,6 +386,7 @@ type Sender = {
   min_gap_seconds: number;
   max_gap_seconds: number;
   signature: string | null;
+  invite_paused_until: string | null;
 };
 
 type Task = { id: string; enrollment_id: string | null; draft_id: string | null; sender_id: string; action: string; payload: { step_id?: string; step_index?: number }; attempts: number };
@@ -320,7 +395,7 @@ async function executeTasks(db: Db, now: Date, deadline: number, report: TickRep
   // every healthy sender gets a turn; claim_task returns nothing when one has no task it may run now
   const { data: senders } = await db
     .from("sender_accounts")
-    .select("id, channel, unipile_account_id, limits, warmup_started_at, timezone, sending_window, min_gap_seconds, max_gap_seconds, signature")
+    .select("id, channel, unipile_account_id, limits, warmup_started_at, timezone, sending_window, min_gap_seconds, max_gap_seconds, signature, invite_paused_until")
     .eq("status", "ok")
     .not("unipile_account_id", "is", null);
 
@@ -329,9 +404,12 @@ async function executeTasks(db: Db, now: Date, deadline: number, report: TickRep
     const tz = s.timezone || "UTC";
     if (!inWindow(now, s.sending_window ?? DEFAULT_WINDOW, tz)) continue;
     const { day, week } = periodStarts(now, tz);
+    const caps = capsFor(s.channel, s.limits, s.warmup_started_at, now);
+    // LinkedIn's weekly invitation limit was hit: hold invites only, everything else keeps going
+    if (s.invite_paused_until && new Date(s.invite_paused_until) > now) delete caps.invite;
     const { data: claimed, error } = await db.rpc("claim_task", {
       p_sender: s.id,
-      p_caps: capsFor(s.channel, s.limits, s.warmup_started_at, now),
+      p_caps: caps,
       p_day_start: day.toISOString(),
       p_week_start: week.toISOString(),
       p_gap_seconds: randomGap(s.min_gap_seconds, s.max_gap_seconds),
@@ -383,6 +461,14 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         await db.from("leads").update({ linkedin_provider_id: p.provider_id }).eq("id", lead.id);
         lead.linkedin_provider_id = p.provider_id;
       }
+      // remember Open Profile / Premium for conditions and InMail steps
+      const open = p.is_open_profile ?? p.open_profile;
+      const premium = p.is_premium ?? p.premium;
+      if (typeof open === "boolean" || typeof premium === "boolean") {
+        const profile = { ...(lead.profile ?? {}), ...(typeof open === "boolean" ? { is_open_profile: open } : {}), ...(typeof premium === "boolean" ? { is_premium: premium } : {}) };
+        await db.from("leads").update({ profile }).eq("id", lead.id);
+        lead.profile = profile;
+      }
       if (p.network_distance === "FIRST_DEGREE" && !e.connected_at) {
         await db.from("enrollments").update({ connected_at: now.toISOString() }).eq("id", e.id);
         e.connected_at = now.toISOString();
@@ -404,6 +490,47 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         }
         const r = await send(() => sendLinkedinInvite(acc, lead.linkedin_provider_id!, draft?.body || null));
         result.invitation_id = r.invitation_id;
+        break;
+      }
+      case "like_post": {
+        if (!lead.linkedin_provider_id) await resolve();
+        const cfg = await stepConfig(db, e.campaign_id, task.payload.step_id, "like_post");
+        const { items } = await listLinkedinPosts(acc, lead.linkedin_provider_id!, 10);
+        const post = latestOwnPost(items as UnipilePost[], now, cfg.max_age_days);
+        if (!post?.social_id) {
+          result.skipped = "no_recent_post";
+          break;
+        }
+        await send(() => reactToPost(acc, post.social_id!, "like"));
+        result.post = post.share_url ?? post.social_id;
+        break;
+      }
+      case "comment_post": {
+        if (!lead.linkedin_provider_id) await resolve();
+        if (!draft?.body) throw new Error("no approved comment");
+        const cfg = await stepConfig(db, e.campaign_id, task.payload.step_id, "comment_post");
+        const { items } = await listLinkedinPosts(acc, lead.linkedin_provider_id!, 10);
+        // an AI comment was written about the newest post Claude saw; only post it there
+        const draftedAbout = cfg.content.mode === "ai" ? (lead.recent_posts?.items?.[0]?.url ?? null) : null;
+        const post = postForComment(items as UnipilePost[], draftedAbout, now, cfg.max_age_days);
+        if (!post?.social_id) {
+          result.skipped = draftedAbout ? "post_changed" : "no_recent_post";
+          break;
+        }
+        await send(() => commentOnPost(acc, post.social_id!, draft.body));
+        result.post = post.share_url ?? post.social_id;
+        break;
+      }
+      case "inmail": {
+        if (!lead.linkedin_provider_id) await resolve();
+        if (!draft?.body) throw new Error("no approved InMail");
+        const r = await send(() => sendLinkedinInMail(acc, lead.linkedin_provider_id!, draft.subject ?? "", draft.body));
+        result.chat_id = r.chat_id;
+        if (r.chat_id) {
+          await recordSent(db, { senderId: sender.id, leadId: lead.id, channel: "linkedin", chatKey: r.chat_id, providerMessageId: r.message_id ?? null, body: draft.body }).catch(
+            (err) => report.errors.push(`record ${task.id}: ${err instanceof Error ? err.message : err}`),
+          );
+        }
         break;
       }
       case "message": {
@@ -482,9 +609,17 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
       if (task.draft_id) await db.from("drafts").update({ status: "sent" }).eq("id", task.draft_id);
       return;
     }
-    if (phase === "sending" && task.action !== "invite" && !definitelyNotSent(err)) {
+    if (task.action === "invite" && isLinkedinLimitError(err)) {
+      // LinkedIn's weekly invitation limit: pause invites for this sender and try this one again later
+      const until = new Date(now.getTime() + INVITE_PAUSE_MS);
+      await db.from("sender_accounts").update({ invite_paused_until: until.toISOString() }).eq("id", sender.id);
+      await db.from("tasks").update({ status: "queued", done_at: null, attempts: Math.max(0, task.attempts - 1), error: message, run_at: until.toISOString() }).eq("id", task.id);
+      await db.from("events").insert({ type: "sender.invites_paused", sender_id: sender.id, payload: { until: until.toISOString(), reason: message.slice(0, 200) } });
+      return;
+    }
+    if (phase === "sending" && !RETRY_SAFE.has(task.action) && !definitelyNotSent(err)) {
       // a timeout or 5xx mid-send: it may have reached the lead, so a person checks before anything else goes out
-      const where = task.action === "email" ? "the mailbox's Sent folder" : "the LinkedIn chat";
+      const where = task.action === "email" ? "the mailbox's Sent folder" : task.action === "comment_post" ? "the comments on their post" : "the LinkedIn chat";
       const why = `May have been sent: the send failed before Unipile confirmed it (${message.slice(0, 200)}). Check ${where} before sending again.`;
       await db.from("tasks").update({ status: "failed", error: why }).eq("id", task.id);
       if (task.draft_id) await db.from("drafts").update({ status: "failed", error: why }).eq("id", task.draft_id);
@@ -506,6 +641,13 @@ async function runTask(db: Db, sender: Sender, task: Task, report: TickReport) {
         .eq("id", task.id);
     }
   }
+}
+
+/** A step's parsed config, read when the task runs (the step may have been edited since it was queued). */
+async function stepConfig<T extends "like_post" | "comment_post">(db: Db, campaignId: string, stepId: string | undefined, type: T) {
+  const seq = (await stepsFor(db, [campaignId])).get(campaignId) ?? [];
+  const step = seq.find((x) => x.id === stepId && x.type === type);
+  return StepConfig[type].parse(step?.config ?? (type === "comment_post" ? { content: { mode: "template" } } : {})) as ReturnType<(typeof StepConfig)[T]["parse"]>;
 }
 
 // ---------------------------------------------------------------- 5. interrupted sends
