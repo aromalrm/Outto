@@ -364,3 +364,43 @@ export function createWebhook(body: {
 }) {
   return call<{ object?: string; webhook_id: string }>(`/webhooks`, { method: "POST", body: JSON.stringify({ ...body, format: "json" }) });
 }
+
+/** A LinkedIn session from a browser: li_at, li_a for Sales Navigator / Recruiter, and that browser's user agent. */
+export type LinkedinCookies = { liAt: string; liA?: string | null; userAgent: string };
+
+export type AuthOutcome =
+  | { object: "AccountCreated" | "AccountReconnected"; account_id: string }
+  | { object: "Checkpoint"; account_id: string; checkpoint: { type: string } };
+
+const cookieBody = (c: LinkedinCookies) => ({
+  provider: "LINKEDIN",
+  access_token: c.liAt,
+  ...(c.liA ? { premium_token: c.liA } : {}),
+  user_agent: c.userAgent,
+});
+
+/** Connects a LinkedIn account from its browser cookies; Unipile adds its own residential proxy. */
+export function connectLinkedinCookies(c: LinkedinCookies) {
+  return call<AuthOutcome>("/accounts", { method: "POST", body: JSON.stringify(cookieBody(c)) });
+}
+
+/** Refreshes the session of an account Outto already has, keeping its Unipile id. */
+export function reconnectLinkedinCookies(accountId: string, c: LinkedinCookies) {
+  return call<AuthOutcome>(`/accounts/${encodeURIComponent(accountId)}`, { method: "POST", body: JSON.stringify(cookieBody(c)) });
+}
+
+/** Answers a 2FA or OTP checkpoint. */
+export function solveLinkedinCheckpoint(accountId: string, code: string) {
+  return call<AuthOutcome>("/accounts/checkpoint", { method: "POST", body: JSON.stringify({ provider: "LINKEDIN", account_id: accountId, code }) });
+}
+
+/** The account if it's connected now; null while LinkedIn still waits (e.g. approval in the mobile app). */
+export async function accountIfReady(accountId: string, waitMs = 8000) {
+  try {
+    return await call<UnipileAccount>(`/accounts/${encodeURIComponent(accountId)}`, { signal: AbortSignal.timeout(waitMs) });
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return null;
+    if (err instanceof UnipileError && err.status === 404) return null;
+    throw err;
+  }
+}

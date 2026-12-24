@@ -8,7 +8,9 @@ import type { SearchSource } from "@/lib/services/linkedin-import-actions";
 
 export const metadata = { title: "Import from LinkedIn" };
 
-export default async function LinkedinImportPage() {
+export default async function LinkedinImportPage({ searchParams }: { searchParams: Promise<{ url?: string }> }) {
+  // the browser extension opens this page with the search the person was looking at
+  const initialUrl = typeof (await searchParams).url === "string" ? (await searchParams).url!.slice(0, 2000) : "";
   const supabase = await createClient();
   const [{ data: senders }, { data: lists }] = await Promise.all([
     supabase
@@ -53,6 +55,7 @@ export default async function LinkedinImportPage() {
         <LinkedinImporter
           senders={usable.map((s) => ({ id: s.id, name: s.display_name ?? s.handle ?? "LinkedIn account", provider: s.provider }))}
           queued={queued}
+          initialUrl={initialUrl}
         />
       )}
     </div>

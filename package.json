@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ext:build": "node extension/build.mjs",
+    "ext:check": "tsc -p extension"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",
@@ -25,10 +27,12 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/chrome": "^0.3.10",
     "@types/node": "^20",
     "@types/papaparse": "^5.5.3",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",

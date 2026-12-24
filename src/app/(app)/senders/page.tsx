@@ -69,6 +69,10 @@ export default async function SendersPage({ searchParams }: { searchParams: Prom
         </p>
       )}
 
+      <p className="mt-2 text-[12px] text-faint">
+        You can also connect from the Outto browser extension, which uses the LinkedIn session in your browser and can keep it connected.
+      </p>
+
       {!unipileConfigured && (
         <p className="mt-6 bg-fill p-3 font-mono text-[12px]">Setup needed: set UNIPILE_DSN and UNIPILE_API_KEY to connect accounts.</p>
       )}

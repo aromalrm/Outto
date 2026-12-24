@@ -1,0 +1,25 @@
+:root { --ink: #111; --muted: #6b6b6b; --line: #e5e5e5; --fill: #f4f4f4; }
+* { box-sizing: border-box; }
+body { width: 340px; margin: 0; font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); }
+header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+header #ws { margin-left: auto; color: var(--muted); font-size: 12px; }
+main { padding: 12px 14px 14px; }
+h2 { margin: 14px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+h2:first-child { margin-top: 0; }
+p { margin: 6px 0; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+button { font: inherit; padding: 6px 10px; border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; }
+button.secondary { background: #fff; color: var(--ink); }
+button:disabled { opacity: .5; cursor: default; }
+input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); width: 100%; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row > input { flex: 1; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+li:first-child { border-top: 0; }
+.badge { font: 10px ui-monospace, monospace; text-transform: uppercase; padding: 1px 5px; border: 1px solid var(--ink); }
+.badge.bad { background: var(--ink); color: #fff; }
+.msg { margin-top: 8px; padding: 6px 8px; background: var(--fill); }
+label.check { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+a { color: inherit; }

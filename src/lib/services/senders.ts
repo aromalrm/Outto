@@ -1,6 +1,17 @@
 import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
-import { createHostedAuthLink, deleteAccount, getAccount, type UnipileAccount } from "@/lib/unipile";
+import {
+  accountIfReady,
+  connectLinkedinCookies,
+  createHostedAuthLink,
+  deleteAccount,
+  getAccount,
+  reconnectLinkedinCookies,
+  solveLinkedinCheckpoint,
+  type AuthOutcome,
+  type LinkedinCookies,
+  type UnipileAccount,
+} from "@/lib/unipile";
 import { DEFAULT_LIMITS } from "@/lib/limits";
 import { billingConfigured, env } from "@/lib/env";
 
@@ -193,4 +204,108 @@ export async function updateSenderStatus(accountId: string, message: string) {
   const { error } = await q;
   // a removed account that comes back while every seat is taken stays removed
   if (error && error.code !== "OT001") throw error;
+}
+
+// ---------------------------------------------------------------- connect from the browser extension
+
+export type CookieConnect =
+  | { status: "connected"; senderId: string }
+  | { status: "checkpoint"; requestId: string; type: string }
+  | { status: "failed"; error: string };
+
+const sameHandle = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/** What to tell people about a LinkedIn checkpoint. */
+export function checkpointHelp(type: string) {
+  const t = type.toUpperCase();
+  if (t === "IN_APP_VALIDATION") return "Approve the sign-in in your LinkedIn mobile app, then press Check.";
+  if (t === "2FA" || t === "OTP") return "Enter the code LinkedIn sent you.";
+  return "LinkedIn wants extra verification. Use Connect LinkedIn on the Senders page instead.";
+}
+
+async function afterAuth(requestId: string, out: AuthOutcome): Promise<CookieConnect> {
+  const admin = createAdminClient();
+  if (out.object === "Checkpoint") {
+    await admin.from("connect_requests").update({ unipile_account_id: out.account_id }).eq("id", requestId);
+    return { status: "checkpoint", requestId, type: out.checkpoint?.type ?? "UNKNOWN" };
+  }
+  const done = await completeConnect(requestId, out.account_id);
+  return done.ok ? { status: "connected", senderId: done.senderId } : { status: "failed", error: done.reason };
+}
+
+/**
+ * Connects (or refreshes) a LinkedIn account from the session cookies of the browser the extension
+ * runs in. The cookies go straight on to Unipile and are never stored in Outto. When the extension
+ * knows which LinkedIn member the browser is signed in as, an account already in this workspace is
+ * refreshed in place instead of taking a second seat, and refreshing a different member is refused.
+ */
+export async function connectWithCookies(input: {
+  userId: string;
+  workspaceId: string;
+  cookies: LinkedinCookies;
+  senderId?: string;
+  publicIdentifier?: string | null;
+}): Promise<CookieConnect> {
+  const supabase = await createClient();
+  type S = { id: string; channel: string; handle: string | null; unipile_account_id: string | null; status: string };
+  let target: S | null = null;
+  if (input.senderId) {
+    const { data } = await supabase.from("sender_accounts").select("id, channel, handle, unipile_account_id, status").eq("id", input.senderId).maybeSingle<S>();
+    if (!data || data.channel !== "linkedin") return { status: "failed", error: "That LinkedIn account isn't in this workspace." };
+    if (input.publicIdentifier && data.handle && !sameHandle(data.handle, input.publicIdentifier)) {
+      return { status: "failed", error: `This browser is signed in to LinkedIn as ${input.publicIdentifier}, not ${data.handle}. Sign in to the right account first.` };
+    }
+    target = data;
+  } else if (input.publicIdentifier) {
+    const { data } = await supabase
+      .from("sender_accounts")
+      .select("id, channel, handle, unipile_account_id, status")
+      .eq("channel", "linkedin")
+      .ilike("handle", input.publicIdentifier)
+      .neq("status", "disconnected")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<S>();
+    target = data;
+  }
+
+  if (!target) {
+    const blocked = await seatBlocker(input.workspaceId);
+    if (blocked) return { status: "failed", error: blocked };
+  }
+  const { data: req, error } = await supabase.from("connect_requests").insert({ user_id: input.userId, channel: "linkedin" }).select("id").single();
+  if (error) throw error;
+
+  try {
+    const out =
+      target?.unipile_account_id && target.status !== "disconnected"
+        ? await reconnectLinkedinCookies(target.unipile_account_id, input.cookies)
+        : await connectLinkedinCookies(input.cookies);
+    return await afterAuth(req.id, out);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await createAdminClient().from("connect_requests").update({ status: "failed", error: message.slice(0, 300), completed_at: new Date().toISOString() }).eq("id", req.id);
+    console.error("cookie connect failed", message);
+    return { status: "failed", error: "LinkedIn didn't accept this session. Sign in to LinkedIn in this browser again, then retry." };
+  }
+}
+
+/** Continues a connect that stopped at a checkpoint: with a code (2FA, OTP), or a check after approving in the app. */
+export async function continueCookieConnect(input: { requestId: string; code?: string }): Promise<CookieConnect> {
+  // the request must be one this person started, in this workspace (row-level security)
+  const { data: req } = await (await createClient()).from("connect_requests").select("id, status, unipile_account_id").eq("id", input.requestId).maybeSingle();
+  if (!req?.unipile_account_id) return { status: "failed", error: "This connection attempt isn't waiting for anything. Start again." };
+  if (req.status === "connected") {
+    const { data: s } = await createAdminClient().from("sender_accounts").select("id").eq("unipile_account_id", req.unipile_account_id).maybeSingle();
+    if (s) return { status: "connected", senderId: s.id };
+  }
+  try {
+    if (input.code) return await afterAuth(req.id, await solveLinkedinCheckpoint(req.unipile_account_id, input.code));
+    const acc = await accountIfReady(req.unipile_account_id);
+    if (!acc) return { status: "checkpoint", requestId: req.id, type: "IN_APP_VALIDATION" };
+    return await afterAuth(req.id, { object: "AccountCreated", account_id: acc.id });
+  } catch (err) {
+    console.error("checkpoint failed", err instanceof Error ? err.message : err);
+    return { status: "failed", error: "LinkedIn didn't accept that. Start again." };
+  }
 }

@@ -22,9 +22,9 @@ const STATUS: Record<SearchSource["status"], string> = {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function LinkedinImporter({ senders, queued }: { senders: Sender[]; queued: Queued[] }) {
+export function LinkedinImporter({ senders, queued, initialUrl = "" }: { senders: Sender[]; queued: Queued[]; initialUrl?: string }) {
   const [senderId, setSenderId] = useState(senders[0]?.id ?? "");
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(initialUrl);
   const [name, setName] = useState("");
   const [max, setMax] = useState(250);
   const [listId, setListId] = useState<string | undefined>();

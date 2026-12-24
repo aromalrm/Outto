@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Outto",
+  "version": "0.1.0",
+  "description": "Connect your LinkedIn account to Outto and add people from LinkedIn pages to your lead lists.",
+  "icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" },
+  "action": { "default_popup": "popup.html", "default_icon": { "16": "icon-16.png", "48": "icon-48.png" } },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["cookies", "storage", "identity", "alarms"],
+  "host_permissions": ["https://www.linkedin.com/*"],
+  "content_scripts": [{ "matches": ["https://www.linkedin.com/*"], "js": ["content.js"], "run_at": "document_idle" }]
+}
