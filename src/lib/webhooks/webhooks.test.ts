@@ -31,6 +31,10 @@ describe("addresses", () => {
     for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"])
       expect(isPrivateAddress(ip), ip).toBe(true);
     for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]) expect(isPrivateAddress(ip), ip).toBe(false);
+    // IPv6 forms that carry a private IPv4 address, and site-local
+    for (const ip of ["64:ff9b::a9fe:a9fe", "64:ff9b::169.254.169.254", "2002:7f00:1::", "::ffff:7f00:1", "::ffff:10.0.0.1", "::127.0.0.1", "fec0::1", "fe80::1%eth0"])
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    for (const ip of ["64:ff9b::808:808", "2002:808:808::1", "::ffff:8.8.8.8", "2001:4860:4860::8888"]) expect(isPrivateAddress(ip), ip).toBe(false);
   });
   it("refuses URLs that aren't public https", async () => {
     expect(await urlProblem("http://example.com/hook")).toMatch(/https/);

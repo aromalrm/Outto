@@ -115,7 +115,13 @@ export async function completeConnect(requestId: string, accountId: string) {
   const d = describe(acc);
   const { data: owner } = await admin.from("users").select("timezone").eq("id", req.user_id).single();
 
-  const { data: same } = await admin.from("sender_accounts").select("id, unipile_account_id").eq("unipile_account_id", accountId).maybeSingle();
+  const { data: same } = await admin.from("sender_accounts").select("id, unipile_account_id, handle").eq("unipile_account_id", accountId).maybeSingle();
+  // a reconnect that signed in as someone else: keep the account as it was
+  if (same?.handle && d.handle && !sameHandle(same.handle, d.handle)) {
+    const reason = `This is the LinkedIn account ${d.handle}, not ${same.handle}.`;
+    await admin.from("connect_requests").update({ status: "failed", error: reason, completed_at: new Date().toISOString() }).eq("id", requestId);
+    return { ok: false as const, reason };
+  }
   // reconnecting a LinkedIn account or mailbox that's already here (Unipile gives it a new id): keep its row and its seat
   const { data: earlier } = same || !d.handle
     ? { data: null }
@@ -252,6 +258,10 @@ export async function connectWithCookies(input: {
   if (input.senderId) {
     const { data } = await supabase.from("sender_accounts").select("id, channel, handle, unipile_account_id, status").eq("id", input.senderId).maybeSingle<S>();
     if (!data || data.channel !== "linkedin") return { status: "failed", error: "That LinkedIn account isn't in this workspace." };
+    // never put an unknown member's session on an existing account
+    if (data.handle && !input.publicIdentifier) {
+      return { status: "failed", error: `Outto couldn't tell which LinkedIn account this browser is signed in to. Open linkedin.com, make sure you're signed in as ${data.handle}, then retry.` };
+    }
     if (input.publicIdentifier && data.handle && !sameHandle(data.handle, input.publicIdentifier)) {
       return { status: "failed", error: `This browser is signed in to LinkedIn as ${input.publicIdentifier}, not ${data.handle}. Sign in to the right account first.` };
     }

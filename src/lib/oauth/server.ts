@@ -33,7 +33,10 @@ const registration = z.object({
   response_types: z.array(z.string()).optional(),
 });
 
-export async function registerClient(body: unknown) {
+/** Registrations allowed from one address per hour: MCP clients register once per install. */
+export const REGISTRATIONS_PER_HOUR = 20;
+
+export async function registerClient(body: unknown, ip?: string | null) {
   const v = registration.safeParse(body);
   if (!v.success) throw new OAuthError("invalid_client_metadata", v.error.issues[0]?.message ?? "Invalid client metadata.");
   for (const uri of v.data.redirect_uris) {
@@ -51,7 +54,16 @@ export async function registerClient(body: unknown) {
     client_uri: clientUri,
     redirect_uris: v.data.redirect_uris,
   };
-  const { error } = await createAdminClient().from("oauth_clients").insert(client);
+  const db = createAdminClient();
+  if (ip) {
+    const { count } = await db
+      .from("oauth_clients")
+      .select("client_id", { count: "exact", head: true })
+      .eq("created_ip", ip)
+      .gte("created_at", new Date(Date.now() - 3_600_000).toISOString());
+    if ((count ?? 0) >= REGISTRATIONS_PER_HOUR) throw new OAuthError("too_many_requests", "Too many registrations from this address. Try again in an hour.", 429);
+  }
+  const { error } = await db.from("oauth_clients").insert({ ...client, created_ip: ip ?? null });
   if (error) throw new OAuthError("server_error", "Couldn't register the client.", 500);
   return {
     ...client,
