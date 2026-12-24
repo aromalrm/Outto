@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/app/page-header";
 import { ButtonLink } from "@/components/ui/button";
 import { SendersForm } from "./senders-form";
 
-export const metadata = { title: "Senders · Outto" };
+export const metadata = { title: "Senders" };
 
 export default async function SendersPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

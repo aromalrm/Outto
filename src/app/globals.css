@@ -8,6 +8,9 @@
   --line: #e0e0e0;
   --muted: #6b6b6b;
   --faint: #9e9e9e;
+  /* an organization's brand colour replaces these (white label) */
+  --accent: var(--ink);
+  --on-accent: var(--paper);
 }
 
 @theme inline {
@@ -18,6 +21,8 @@
   --color-line: var(--line);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
   --font-display: var(--font-funnel), system-ui, sans-serif;
   --font-sans: var(--font-inter), system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;

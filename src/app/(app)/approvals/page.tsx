@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { loadQueue, queueCampaigns, queueCounts, type QueueFilter } from "@/lib/services/approvals";
 import { approveAllForCampaign } from "@/lib/services/draft-actions";
 
-export const metadata = { title: "Approvals · Outto" };
+export const metadata = { title: "Approvals" };
 // rewriting a draft calls Claude from a server action
 export const maxDuration = 300;
 

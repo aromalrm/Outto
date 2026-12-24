@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { getCampaign, listSendersForPicker } from "@/lib/services/campaigns";
 import { SequenceBuilder } from "@/components/campaigns/sequence-builder";
 
-export const metadata = { title: "Sequence · Outto" };
+export const metadata = { title: "Sequence" };
 // AI step previews call Claude from a server action
 export const maxDuration = 300;
 

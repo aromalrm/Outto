@@ -11,6 +11,10 @@ export const env = {
   slackWebhookUrl: process.env.SLACK_WEBHOOK_URL ?? "",
   bookingWebhookSecret: process.env.BOOKING_WEBHOOK_SECRET ?? "",
   appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
+  // custom domains are added to this Vercel project through its API
+  vercelToken: process.env.VERCEL_API_TOKEN ?? "",
+  vercelProjectId: process.env.VERCEL_PROJECT_ID ?? "",
+  vercelTeamId: process.env.VERCEL_TEAM_ID ?? "",
 };
 
 export const supabaseConfigured = Boolean(env.supabaseUrl && env.supabaseKey);
@@ -19,3 +23,4 @@ export const apolloConfigured = Boolean(env.apolloApiKey);
 export const hubspotConfigured = Boolean(env.hubspotToken);
 export const anthropicConfigured = Boolean(env.anthropicApiKey);
 export const slackConfigured = /^https:\/\/hooks\.slack\.com\//.test(env.slackWebhookUrl);
+export const vercelDomainsConfigured = Boolean(env.vercelToken && env.vercelProjectId);

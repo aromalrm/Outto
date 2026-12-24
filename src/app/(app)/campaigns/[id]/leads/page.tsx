@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn";
 // enrolling a list runs the HubSpot check first, which can take a while for big lists
 export const maxDuration = 300;
 
-export const metadata = { title: "Campaign leads · Outto" };
+export const metadata = { title: "Campaign leads" };
 
 const FILTERS = [
   ["", "All"],

@@ -28,7 +28,7 @@ export function NavLinks({ path, counts }: { path: string; counts?: Record<strin
             href={n.href}
             className={cn(
               "flex h-8 items-center px-2 transition-colors",
-              active ? "bg-fill font-medium" : "text-muted hover:bg-fill hover:text-ink",
+              active ? "bg-fill font-medium shadow-[inset_2px_0_0_var(--accent)]" : "text-muted hover:bg-fill hover:text-ink",
             )}
           >
             <span className="flex-1">{n.label}</span>

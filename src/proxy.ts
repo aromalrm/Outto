@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { isAppHost } from "@/lib/brand/host";
 
 // API and MCP requests carry their own key, checked in the route
 const PUBLIC = ["/", "/sign-in", "/auth", "/api/webhooks", "/api/cron", "/api/v1", "/api/mcp"];
@@ -9,6 +10,11 @@ function isPublic(pathname: string) {
 }
 
 export async function proxy(request: NextRequest) {
+  // an organization's own domain is the app, not Outto's marketing site
+  if (request.nextUrl.pathname === "/") {
+    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "";
+    if (!isAppHost(host, process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000")) return NextResponse.redirect(new URL("/home", request.url));
+  }
   // webhooks, schedules, the API and MCP authenticate themselves: skip the session refresh
   if (request.nextUrl.pathname.startsWith("/api/") && isPublic(request.nextUrl.pathname)) return NextResponse.next();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;

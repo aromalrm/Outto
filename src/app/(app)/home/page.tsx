@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/app/page-header";
 import { Arrow, ButtonLink } from "@/components/ui/button";
 
-export const metadata = { title: "Home · Outto" };
+export const metadata = { title: "Home" };
 
 export default async function HomePage() {
   const user = await requireUser();

@@ -8,7 +8,7 @@ import { removeSuppression } from "@/lib/services/suppression-actions";
 import { AddSuppressions } from "./add-form";
 import { cn } from "@/lib/cn";
 
-export const metadata = { title: "Suppressions · Outto" };
+export const metadata = { title: "Suppressions" };
 
 export default async function SuppressionsPage({ searchParams }: { searchParams: Promise<{ reason?: string }> }) {
   const [{ reason }, me] = await Promise.all([searchParams, requireUser()]);

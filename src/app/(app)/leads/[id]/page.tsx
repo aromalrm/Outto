@@ -4,7 +4,7 @@ import { getLead } from "@/lib/services/leads";
 import { Badge } from "@/components/ui/badge";
 import { suppressLead, unsuppressLead } from "@/lib/services/suppression-actions";
 
-export const metadata = { title: "Lead · Outto" };
+export const metadata = { title: "Lead" };
 
 export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

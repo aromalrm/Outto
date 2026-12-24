@@ -8,7 +8,7 @@ const plexMono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500"], var
 const silkscreen = Silkscreen({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-silkscreen" });
 
 export const metadata: Metadata = {
-  title: "Outto: outbound that sounds like you",
+  title: { default: "Outto: outbound that sounds like you", template: "%s · Outto" },
   description:
     "Find leads, draft every LinkedIn and email touch with AI, approve before anything sends, and work replies from one inbox.",
 };

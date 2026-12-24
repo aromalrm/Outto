@@ -1,10 +1,14 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Logo } from "@/components/ui/logo";
+import type { Metadata } from "next";
+import { currentBrand } from "@/lib/brand/brand";
+import { BrandLogo, BrandStyle } from "@/components/app/brand";
 import { PixelScene } from "@/components/pixel/scene";
 import { Wizard } from "./wizard";
 
-export const metadata = { title: "Set up · Outto" };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: { absolute: `Set up · ${(await currentBrand()).name}` } };
+}
 
 const SUN = { x: 0.7, y: 0.36, r: 0.08 };
 
@@ -12,9 +16,12 @@ export default function OnboardingPage({ searchParams }: { searchParams: Promise
   return (
     <main className="grid min-h-screen grid-cols-1 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
       <div className="flex flex-col px-8 py-8 sm:px-14">
-        <Link href="/" aria-label="Outto home">
-          <Logo size={22} />
-        </Link>
+        <Suspense fallback={<div className="h-[29px]" />}>
+          <BrandStyle />
+          <Link href="/home" aria-label="Home" className="flex h-[29px] items-center">
+            <BrandLogo size={22} />
+          </Link>
+        </Suspense>
         <div className="mx-auto w-full max-w-[520px] flex-1 pt-16">
           <Suspense fallback={<div className="h-[360px] bg-fill" />}>
             <Wizard searchParams={searchParams} />

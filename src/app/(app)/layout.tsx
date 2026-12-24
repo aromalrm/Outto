@@ -1,10 +1,21 @@
 import { Suspense } from "react";
+import type { Metadata } from "next";
+import { BrandStyle } from "@/components/app/brand";
+import { currentBrand } from "@/lib/brand/brand";
 import { Sidebar } from "@/components/app/sidebar";
 import { UserMenu } from "@/components/app/user-menu";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const b = await currentBrand();
+  return { title: { default: b.name, template: `%s · ${b.name}` }, ...(b.favicon ? { icons: { icon: b.favicon } } : {}) };
+}
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen">
+      <Suspense fallback={null}>
+        <BrandStyle />
+      </Suspense>
       <Sidebar
         footer={
           <Suspense fallback={<div className="h-12" />}>

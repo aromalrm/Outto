@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { apolloConfigured, env, hubspotConfigured } from "@/lib/env";
 import { listClaySubroutines } from "@/lib/services/clay";
 
-export const metadata = { title: "Leads · Outto" };
+export const metadata = { title: "Leads" };
 
 type SP = { q?: string; list?: string; page?: string; error?: string; imported?: string };
 

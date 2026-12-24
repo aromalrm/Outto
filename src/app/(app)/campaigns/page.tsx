@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { listCampaigns } from "@/lib/services/campaigns";
 import { createCampaign } from "@/lib/services/campaign-actions";
 
-export const metadata = { title: "Campaigns · Outto" };
+export const metadata = { title: "Campaigns" };
 
 export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const [{ error }, campaigns] = await Promise.all([searchParams, listCampaigns()]);

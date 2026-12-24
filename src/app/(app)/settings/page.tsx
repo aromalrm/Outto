@@ -1,12 +1,13 @@
 import { requireUser, requireWorkspace } from "@/lib/session";
 import { WorkspacesPanel, type Seats } from "./workspaces-panel";
+import { BrandPanel, type DomainRow } from "./brand-panel";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/app/page-header";
 import { Badge } from "@/components/ui/badge";
 import { revokeInvite } from "@/lib/services/actions";
 import { InviteForm } from "./invite-form";
 import { integrationStatus } from "@/lib/integrations";
-import { env } from "@/lib/env";
+import { env, vercelDomainsConfigured } from "@/lib/env";
 import { InboxWebhooks } from "./inbox-webhooks";
 import { HubspotPanel } from "./hubspot-panel";
 import { loadHubspotPanel } from "@/lib/services/hubspot";
@@ -15,12 +16,12 @@ import { ApiKeys } from "./api-keys";
 import { listClaySubroutines, recentClayRuns } from "@/lib/services/clay";
 import { ClayPanel } from "./clay-panel";
 
-export const metadata = { title: "Settings · Outto" };
+export const metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
   const [me, ws] = await Promise.all([requireUser(), requireWorkspace()]);
   const supabase = await createClient();
-  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }] = await Promise.all([
+  const [{ data: users }, { data: invites }, hubspot, apiKeys, clay, clayRuns, { data: org }, { data: access }, { data: seats }, { data: domains }] = await Promise.all([
     supabase.from("users").select("id, email, full_name, role, active, created_at").order("created_at"),
     me.role === "admin"
       ? supabase.from("invites").select("email, role, created_at").is("accepted_at", null).order("created_at")
@@ -29,9 +30,10 @@ export default async function SettingsPage() {
     listApiKeys(me.id),
     listClaySubroutines(),
     recentClayRuns(),
-    supabase.from("organizations").select("name").maybeSingle(),
+    supabase.from("organizations").select("name, brand_name, brand_accent, brand_logo_url, brand_favicon_url").maybeSingle(),
     me.role === "admin" ? supabase.from("workspace_members").select("user_id, workspace_id") : Promise.resolve({ data: [] as { user_id: string; workspace_id: string }[] }),
     supabase.rpc("seat_usage"),
+    me.role === "admin" ? supabase.from("custom_domains").select("hostname, status, dns, detail").order("created_at") : Promise.resolve({ data: [] as DomainRow[] }),
   ]);
 
   return (
@@ -52,6 +54,17 @@ export default async function SettingsPage() {
               role: u.role,
               workspaceIds: (access ?? []).filter((a) => a.user_id === u.id).map((a) => a.workspace_id),
             }))}
+          />
+        </section>
+      )}
+
+      {me.role === "admin" && (
+        <section className="mt-12">
+          <h2 className="display text-[22px]">Branding</h2>
+          <BrandPanel
+            brand={{ name: org?.brand_name ?? null, accent: org?.brand_accent ?? null, logo: org?.brand_logo_url ?? null, favicon: org?.brand_favicon_url ?? null }}
+            domains={(domains ?? []) as DomainRow[]}
+            domainsReady={vercelDomainsConfigured}
           />
         </section>
       )}

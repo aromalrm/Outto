@@ -10,7 +10,7 @@ import { ACTION_LABEL, effectiveDaily, mergeLimits, warmupDaysLeft, type Action 
 import { unipileConfigured } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata = { title: "Senders · Outto" };
+export const metadata = { title: "Senders" };
 
 const PROVIDER: Record<string, string> = {
   linkedin_classic: "LinkedIn",

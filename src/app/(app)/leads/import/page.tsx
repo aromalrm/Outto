@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/app/page-header";
 import { listLists } from "@/lib/services/leads";
 import { CsvImporter } from "@/components/leads/csv-importer";
 
-export const metadata = { title: "Import CSV · Outto" };
+export const metadata = { title: "Import CSV" };
 
 export default async function ImportPage({ searchParams }: { searchParams: Promise<{ list?: string }> }) {
   const [{ list }, lists] = await Promise.all([searchParams, listLists()]);

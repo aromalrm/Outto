@@ -6,7 +6,7 @@ import { unipileConfigured } from "@/lib/env";
 import { LinkedinImporter } from "@/components/leads/linkedin-importer";
 import type { SearchSource } from "@/lib/services/linkedin-import-actions";
 
-export const metadata = { title: "Import from LinkedIn · Outto" };
+export const metadata = { title: "Import from LinkedIn" };
 
 export default async function LinkedinImportPage() {
   const supabase = await createClient();

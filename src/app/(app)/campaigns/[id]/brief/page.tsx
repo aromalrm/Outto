@@ -3,7 +3,7 @@ import { getCampaign } from "@/lib/services/campaigns";
 import { BriefForm } from "./brief-form";
 import { archiveCampaign } from "@/lib/services/campaign-actions";
 
-export const metadata = { title: "Brief · Outto" };
+export const metadata = { title: "Brief" };
 
 export default async function BriefPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

@@ -5,7 +5,7 @@ import { SentimentBadge, relativeTime } from "@/components/inbox/bits";
 import { cn } from "@/lib/cn";
 import { inboxCounts, inboxFilters, loadInbox, loadThread, type InboxFilter } from "@/lib/services/inbox";
 
-export const metadata = { title: "Inbox · Outto" };
+export const metadata = { title: "Inbox" };
 // drafting or rewriting a reply calls Claude from a server action
 export const maxDuration = 300;
 
