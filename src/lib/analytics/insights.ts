@@ -1,8 +1,18 @@
 /** Pure rules for R9: funnel rows, account health and what to fix. No I/O, so they're tested directly. */
 import { rate } from "./rates";
 
-export type Funnel = { contacted: number; invited: number; accepted: number; replied: number; interested: number; booked: number };
-export const EMPTY_FUNNEL: Funnel = { contacted: 0, invited: 0, accepted: 0, replied: 0, interested: 0, booked: 0 };
+export type Funnel = {
+  contacted: number;
+  invited: number;
+  accepted: number;
+  replied: number;
+  interested: number;
+  booked: number;
+  /** invites sent at least a week ago, and how many of those were accepted: what acceptance is judged on */
+  settledInvited: number;
+  settledAccepted: number;
+};
+export const EMPTY_FUNNEL: Funnel = { contacted: 0, invited: 0, accepted: 0, replied: 0, interested: 0, booked: 0, settledInvited: 0, settledAccepted: 0 };
 
 /** Below these volumes a rate says more about chance than about the campaign. */
 export const MIN_INVITES = 30;
@@ -13,21 +23,28 @@ export const RATE_LIMITS = {
   /** acceptance below this hurts the account: LinkedIn restricts members whose invites go ignored */
   lowAcceptance: 0.2,
   riskyAcceptance: 0.12,
-  lowReply: 0.08,
+  /** replies from people who accepted the invite */
+  lowReplyAfterAccept: 0.15,
   lowInterest: 0.15,
   failures: 0.2,
 };
 
 export const WARMUP_DAYS = 14;
 
-/** The funnel's steps with each one's rate of the step it follows; acceptance is of invites. */
+/** A share that can't pass 100%: labels and bookings don't always follow the step before them. */
+const capped = (part: number, whole: number) => {
+  const r = rate(part, whole);
+  return r === null ? null : Math.min(r, 1);
+};
+
+/** The funnel's steps with each one's rate; acceptance is of invites, meetings of replies. */
 export function funnelSteps(f: Funnel) {
   return [
     { key: "contacted", label: "Contacted", n: f.contacted, rate: null as number | null, of: "" },
-    { key: "accepted", label: "Accepted", n: f.accepted, rate: rate(f.accepted, f.invited), of: `of ${f.invited} invited` },
-    { key: "replied", label: "Replied", n: f.replied, rate: rate(f.replied, f.contacted), of: "of contacted" },
-    { key: "interested", label: "Interested", n: f.interested, rate: rate(f.interested, f.replied), of: "of replies" },
-    { key: "booked", label: "Meetings", n: f.booked, rate: rate(f.booked, f.interested), of: "of interested" },
+    { key: "accepted", label: "Accepted", n: f.accepted, rate: capped(f.accepted, f.invited), of: `of ${f.invited} invited` },
+    { key: "replied", label: "Replied", n: f.replied, rate: capped(f.replied, f.contacted), of: "of contacted" },
+    { key: "interested", label: "Interested", n: f.interested, rate: capped(f.interested, f.replied), of: "of replies" },
+    { key: "booked", label: "Meetings", n: f.booked, rate: capped(f.booked, f.replied), of: "of replies" },
   ];
 }
 
@@ -37,6 +54,7 @@ export type HealthInput = {
   statusDetail: string | null;
   invitePausedUntil: string | null;
   warmupStartedAt: string | null;
+  /** invites at least a week old, and how many were accepted: newer ones haven't had a chance yet */
   invited: number;
   accepted: number;
   done: number;
@@ -83,6 +101,8 @@ export type Fix = { severity: 1 | 2 | 3; title: string; detail: string; href?: s
 
 export type FixInput = {
   days: number;
+  /** everything sent in the period, follow-ups included */
+  sent: number;
   total: Funnel;
   campaigns: { id: string; name: string; status: string; funnel: Funnel }[];
   senders: { id: string; name: string; health: Health; staleReview: number }[];
@@ -111,17 +131,18 @@ export function whatToFix(i: FixInput, limit = 6): Fix[] {
   }
   for (const c of i.campaigns) {
     const f = c.funnel;
-    if (f.invited >= MIN_INVITES && f.accepted / f.invited < RATE_LIMITS.lowAcceptance) {
+    // judged on invites at least a week old: newer ones may still be accepted
+    if (f.settledInvited >= MIN_INVITES && f.settledAccepted / f.settledInvited < RATE_LIMITS.lowAcceptance) {
       out.push({
         severity: 2,
-        title: `${c.name}: ${pct(f.accepted / f.invited)} of invites accepted`,
+        title: `${c.name}: ${pct(f.settledAccepted / f.settledInvited)} of invites accepted`,
         detail: "Tighten who's in the list (role, seniority, region), or try the invite without a note or with a shorter, specific one.",
         href: `/campaigns/${c.id}`,
       });
-    } else if (f.accepted >= MIN_CONTACTED && f.replied / f.contacted < RATE_LIMITS.lowReply) {
+    } else if (f.accepted >= MIN_CONTACTED && f.replied / f.accepted < RATE_LIMITS.lowReplyAfterAccept) {
       out.push({
         severity: 2,
-        title: `${c.name}: people accept but rarely reply (${pct(f.replied / f.contacted)})`,
+        title: `${c.name}: people accept but rarely reply (${pct(f.replied / f.accepted)} of those who accepted)`,
         detail: "The first message after connecting isn't landing. Make it about them, shorter, and end with an easy question.",
         href: `/campaigns/${c.id}`,
       });
@@ -145,10 +166,10 @@ export function whatToFix(i: FixInput, limit = 6): Fix[] {
     });
   }
   const active = i.campaigns.some((c) => c.status === "active");
-  if (active && i.total.contacted === 0) {
+  if (active && i.sent === 0) {
     out.push({
       severity: 1,
-      title: `No one contacted in the last ${i.days} days`,
+      title: `Nothing sent in the last ${i.days} days`,
       detail: "There are active campaigns but nothing went out: check senders, sending windows and the approval queue.",
       href: "/campaigns",
     });

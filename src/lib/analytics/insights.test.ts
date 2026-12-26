@@ -44,9 +44,13 @@ describe("senderHealth", () => {
 });
 
 describe("funnelSteps", () => {
-  it("rates each step against the one before it; acceptance against invites", () => {
-    const s = funnelSteps({ contacted: 100, invited: 80, accepted: 20, replied: 10, interested: 4, booked: 2 });
-    expect(s.map((x) => x.rate)).toEqual([null, 0.25, 0.1, 0.4, 0.5]);
+  it("rates acceptance against invites, meetings against replies", () => {
+    const s = funnelSteps({ ...EMPTY_FUNNEL, contacted: 100, invited: 80, accepted: 20, replied: 10, interested: 4, booked: 2 });
+    expect(s.map((x) => x.rate)).toEqual([null, 0.25, 0.1, 0.4, 0.2]);
+  });
+  it("never shows more than 100%", () => {
+    const s = funnelSteps({ ...EMPTY_FUNNEL, contacted: 10, replied: 2, interested: 3, booked: 5 });
+    expect(s.map((x) => x.rate)).toEqual([null, null, 0.2, 1, 1]);
   });
   it("has no rate where there is nothing to divide", () => {
     expect(funnelSteps(EMPTY_FUNNEL).every((x) => x.rate === null)).toBe(true);
@@ -58,10 +62,11 @@ describe("whatToFix", () => {
   it("lists risky accounts and stale reviews first, then campaign problems", () => {
     const fixes = whatToFix({
       days: 30,
+      sent: 300,
       total: { ...EMPTY_FUNNEL, contacted: 200 },
       campaigns: [
-        { id: "c1", name: "CTOs", status: "active", funnel: { contacted: 100, invited: 100, accepted: 10, replied: 2, interested: 0, booked: 0 } },
-        { id: "c2", name: "Founders", status: "active", funnel: { contacted: 100, invited: 100, accepted: 50, replied: 4, interested: 0, booked: 0 } },
+        { id: "c1", name: "CTOs", status: "active", funnel: { ...EMPTY_FUNNEL, contacted: 100, invited: 100, accepted: 10, replied: 2, settledInvited: 100, settledAccepted: 10 } },
+        { id: "c2", name: "Founders", status: "active", funnel: { ...EMPTY_FUNNEL, contacted: 100, invited: 100, accepted: 50, replied: 4, settledInvited: 100, settledAccepted: 50 } },
       ],
       senders: [
         { id: "s1", name: "Jane", health: { level: "risk", label: "At risk", notes: ["Disconnected"] }, staleReview: 0 },
@@ -73,18 +78,24 @@ describe("whatToFix", () => {
       "Jane is at risk",
       "3 drafts waiting over a day for review",
       "CTOs: 10% of invites accepted",
-      "Founders: people accept but rarely reply (4%)",
+      "Founders: people accept but rarely reply (8% of those who accepted)",
     ]);
   });
-  it("says so when active campaigns sent nothing", () => {
-    const fixes = whatToFix({ days: 7, total: EMPTY_FUNNEL, campaigns: [{ id: "c", name: "A", status: "active", funnel: EMPTY_FUNNEL }], senders: [], worstStep: null });
-    expect(fixes[0].title).toBe("No one contacted in the last 7 days");
+  it("says so when active campaigns sent nothing, and not while follow-ups go out", () => {
+    const input = { days: 7, total: EMPTY_FUNNEL, campaigns: [{ id: "c", name: "A", status: "active", funnel: EMPTY_FUNNEL }], senders: [], worstStep: null };
+    expect(whatToFix({ ...input, sent: 0 })[0].title).toBe("Nothing sent in the last 7 days");
+    expect(whatToFix({ ...input, sent: 40 })).toEqual([]);
+  });
+  it("doesn't judge acceptance on invites still pending", () => {
+    const funnel = { ...EMPTY_FUNNEL, contacted: 60, invited: 60, accepted: 3, settledInvited: 5, settledAccepted: 2 };
+    expect(whatToFix({ days: 7, sent: 60, total: funnel, campaigns: [{ id: "c", name: "A", status: "active", funnel }], senders: [], worstStep: null })).toEqual([]);
   });
   it("stays quiet on small numbers", () => {
     const fixes = whatToFix({
       days: 30,
+      sent: 10,
       total: { ...EMPTY_FUNNEL, contacted: 10 },
-      campaigns: [{ id: "c", name: "A", status: "active", funnel: { contacted: 10, invited: 10, accepted: 0, replied: 0, interested: 0, booked: 0 } }],
+      campaigns: [{ id: "c", name: "A", status: "active", funnel: { ...EMPTY_FUNNEL, contacted: 10, invited: 10, settledInvited: 10 } }],
       senders: [],
       worstStep: null,
     });

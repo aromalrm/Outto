@@ -109,7 +109,7 @@ export function AnalyticsView({ days, totals, funnel, campaigns, senders, select
             ))}
           </ul>
         )}
-        <ClaudePlan days={days} campaignId={selected?.id} available={claude} />
+        <ClaudePlan key={`${days}-${selected?.id ?? ""}`} days={days} campaignId={selected?.id} available={claude} />
       </section>
 
       <section className="mt-10" aria-labelledby="funnel-h">

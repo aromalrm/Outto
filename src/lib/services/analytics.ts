@@ -45,7 +45,16 @@ export type SenderStats = {
 
 const funnelOf = (r: Record<string, Num> | undefined): Funnel =>
   r
-    ? { contacted: n(r.contacted), invited: n(r.invited), accepted: n(r.accepted), replied: n(r.replied), interested: n(r.interested), booked: n(r.booked) }
+    ? {
+        contacted: n(r.contacted),
+        invited: n(r.invited),
+        accepted: n(r.accepted),
+        replied: n(r.replied),
+        interested: n(r.interested),
+        booked: n(r.booked),
+        settledInvited: n(r.settled_invited),
+        settledAccepted: n(r.settled_accepted),
+      }
     : { ...EMPTY_FUNNEL };
 
 export async function loadAnalytics(days: Period, campaignId?: string) {
@@ -124,8 +133,8 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
           statusDetail: s.status_detail,
           invitePausedUntil: s.invite_paused_until,
           warmupStartedAt: s.warmup_started_at,
-          invited: funnel.invited,
-          accepted: funnel.accepted,
+          invited: funnel.settledInvited,
+          accepted: funnel.settledAccepted,
           done: n(h?.done ?? 0),
           failed: n(h?.failed ?? 0),
           lastError: h?.last_error ?? null,
@@ -155,6 +164,7 @@ export async function loadAnalytics(days: Period, campaignId?: string) {
   const worst = selected ? worstStep(steps) : null;
   const fixes = whatToFix({
     days,
+    sent: totals.sent ?? 0,
     total,
     campaigns: camps.map((c) => ({ id: c.id, name: c.name, status: c.status, funnel: c.funnel })),
     senders: sendersOut.map((s) => ({ id: s.id, name: s.name, health: s.health, staleReview: s.staleReview })),

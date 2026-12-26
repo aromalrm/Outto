@@ -1,8 +1,9 @@
 "use server";
 
 import { z } from "zod";
-import { requireUser } from "@/lib/session";
-import { anthropicConfigured } from "@/lib/env";
+import { requireUser, requireWorkspace } from "@/lib/session";
+import { anthropicConfigured, env } from "@/lib/env";
+import { createAdminClient } from "@/lib/supabase/server";
 import { parsePeriod, pct, rate } from "@/lib/analytics/rates";
 import { DRAFT_MODEL, DraftGenerationError, structured } from "@/lib/ai/claude";
 import { loadAnalytics } from "./analytics";
@@ -20,10 +21,24 @@ Use only the numbers given. Be specific: name the campaign or account and the fi
 Rates below 30 invites or 30 people contacted are noise: don't draw conclusions from them.
 Keeping LinkedIn accounts safe comes before volume: low acceptance and disconnected accounts first.`;
 
+/** Summaries one person can ask for per hour: each one is a Claude call on the organization's key. */
+const SUMMARIES_PER_HOUR = 10;
+
 /** A short written plan from this period's numbers; the rule-based list stays on the page either way. */
 export async function explainAnalytics(input: { days: number; campaignId?: string }): Promise<{ ok: true; plan: AnalyticsPlan } | { ok: false; error: string }> {
-  await requireUser();
+  const me = await requireUser();
   if (!anthropicConfigured) return { ok: false, error: "Set ANTHROPIC_API_KEY to use Claude here." };
+  if (!env.supabaseServiceKey) return { ok: false, error: "Set SUPABASE_SECRET_KEY to use Claude here." };
+  const admin = createAdminClient();
+  const { count } = await admin
+    .from("events")
+    .select("id", { count: "exact", head: true })
+    .eq("type", "analytics.summary")
+    .eq("user_id", me.id)
+    .gte("created_at", new Date(Date.now() - 3_600_000).toISOString());
+  if ((count ?? 0) >= SUMMARIES_PER_HOUR) return { ok: false, error: `That's ${SUMMARIES_PER_HOUR} summaries this hour. Try again later.` };
+  const { current } = await requireWorkspace();
+  await admin.from("events").insert({ type: "analytics.summary", user_id: me.id, workspace_id: current.id, payload: { days: input.days } });
   const days = parsePeriod(String(input.days));
   const a = await loadAnalytics(days, input.campaignId && z.uuid().safeParse(input.campaignId).success ? input.campaignId : undefined);
   const f = (x: { contacted: number; invited: number; accepted: number; replied: number; interested: number; booked: number }) =>
