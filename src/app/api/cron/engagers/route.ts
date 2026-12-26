@@ -24,13 +24,17 @@ async function handle(req: Request) {
     .eq("source->>type", "post_engagers")
     .eq("source->>follow", "true")
     .order("created_at")
-    .limit(200);
+    .limit(1000);
   if (error) return Response.json({ ok: false, error: error.message }, { status: 500 });
+
+  // the longest unchecked go first, so a run that hits its budget doesn't starve the rest
+  const lastLook = (l: { source: unknown }) => (l.source as { last_followed_at?: string | null }).last_followed_at ?? "";
+  const queue = [...(lists ?? [])].sort((a, b) => lastLook(a).localeCompare(lastLook(b)));
 
   let checked = 0;
   let added = 0;
   const errors: string[] = [];
-  for (const l of lists ?? []) {
+  for (const l of queue) {
     if (Date.now() > deadline) break;
     const { data: owner } = await admin.from("users").select("id, email, active").eq("id", l.created_by).maybeSingle();
     if (!owner?.active || !owner.email) {
