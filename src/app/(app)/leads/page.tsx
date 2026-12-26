@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { listLeads, listLists, totalLeads } from "@/lib/services/leads";
 import { createList, deleteList } from "@/lib/services/lead-actions";
 import { LeadsTable } from "@/components/leads/leads-table";
+import { ListReview } from "@/components/leads/list-review";
 import { cn } from "@/lib/cn";
 import { apolloConfigured, env, hubspotConfigured } from "@/lib/env";
 import { listClaySubroutines } from "@/lib/services/clay";
@@ -40,7 +41,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <>
             <ButtonLink href={`/leads/import${listId ? `?list=${listId}` : ""}`}>Import CSV</ButtonLink>
             <ButtonLink href="/leads/linkedin" variant="secondary">
-              Import from LinkedIn
+              Find leads
             </ButtonLink>
             <ButtonLink href="/leads/suppressions" variant="ghost">
               Suppressions
@@ -88,7 +89,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <span className="font-medium">{current.name}</span>
                 {current.source?.url && (
                   <a href={current.source.url} target="_blank" rel="noreferrer" className="link text-muted">
-                    Source search
+                    {current.source?.type === "post_engagers" ? "Source post" : "Source search"}
                   </a>
                 )}
                 <form action={deleteList}>
@@ -98,6 +99,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               </div>
             )}
           </div>
+
+          {listId && <ListReview listId={listId} />}
 
           {leads.rows.length === 0 ? (
             <EmptyState

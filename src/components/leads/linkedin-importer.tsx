@@ -1,12 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { API_LABEL, detectSearchApi, senderSupports } from "@/lib/leads/linkedin-search";
-import { importLinkedinPage, startLinkedinImport, type PageOutcome, type SearchSource } from "@/lib/services/linkedin-import-actions";
+import { importLinkedinPage, startLinkedinImport, type SearchSource } from "@/lib/services/linkedin-import-actions";
+import { ErrorNote, ImportProgress, runPages, type Progress } from "./import-progress";
 import { cn } from "@/lib/cn";
 
 type Sender = { id: string; name: string; provider: string | null };
@@ -20,8 +20,6 @@ const STATUS: Record<SearchSource["status"], string> = {
   failed: "Failed",
 };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 export function LinkedinImporter({ senders, queued, initialUrl = "" }: { senders: Sender[]; queued: Queued[]; initialUrl?: string }) {
   const [senderId, setSenderId] = useState(senders[0]?.id ?? "");
   const [url, setUrl] = useState(initialUrl);
@@ -30,7 +28,7 @@ export function LinkedinImporter({ senders, queued, initialUrl = "" }: { senders
   const [listId, setListId] = useState<string | undefined>();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [state, setState] = useState<(PageOutcome & { added: number; suppressed: number }) | null>(null);
+  const [state, setState] = useState<Progress | null>(null);
   const stop = useRef(false);
 
   const api = url ? detectSearchApi(url) : null;
@@ -39,7 +37,7 @@ export function LinkedinImporter({ senders, queued, initialUrl = "" }: { senders
 
   function pick(q: Queued) {
     setListId(q.id);
-    setUrl(q.source.url);
+    setUrl(q.source.url ?? "");
     setName(q.name);
     if (q.source.max) setMax(q.source.max);
     if (q.source.sender_id && senders.some((s) => s.id === q.source.sender_id)) setSenderId(q.source.sender_id);
@@ -55,19 +53,16 @@ export function LinkedinImporter({ senders, queued, initialUrl = "" }: { senders
       const started = await startLinkedinImport({ senderId, url, max, listId, name: name || "LinkedIn search" });
       if (started.error || !started.listId) throw new Error(started.error ?? "Couldn't start the import.");
       setListId(started.listId);
-      let added = 0;
-      let suppressed = 0;
-      for (;;) {
-        const out = await importLinkedinPage(started.listId);
-        added += (out.page?.inserted ?? 0) + (out.page?.updated ?? 0);
-        suppressed += out.page?.suppressed ?? 0;
-        setState({ ...out, added, suppressed });
-        if (!out.ok) throw new Error(out.error ?? "Import failed.");
-        if (out.status !== "importing" || stop.current) break;
-        // pace requests like a person paging through results
-        await sleep(4000 + Math.random() * 4000);
-        if (stop.current) break;
-      }
+      let total: number | null = null;
+      await runPages(
+        async () => {
+          const o = await importLinkedinPage(started.listId!);
+          total = o.total;
+          return { ...o, status: o.status === "pending_import" ? ("importing" as const) : o.status };
+        },
+        (p) => setState({ ...p, goal: Math.min(max, total ?? max) }),
+        () => stop.current,
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Import failed.");
     } finally {
@@ -169,44 +164,8 @@ export function LinkedinImporter({ senders, queued, initialUrl = "" }: { senders
         </div>
       </section>
 
-      {state && (
-        <section className="bg-fill p-5">
-          <div className="flex items-baseline justify-between">
-            <div className="display text-[22px]">{STATUS[state.status]}</div>
-            <div className="font-mono text-[12px] text-muted">
-              {state.usedToday.toLocaleString()} / {state.cap.toLocaleString()} today on this account
-            </div>
-          </div>
-          <div className="mt-4 flex gap-[2px]" aria-hidden>
-            {Array.from({ length: 30 }, (_, i) => (
-              <span key={i} className={cn("h-2 flex-1", i < Math.round((state.imported / Math.max(1, Math.min(state.max, state.total ?? state.max))) * 30) ? "bg-ink" : "bg-paper")} />
-            ))}
-          </div>
-          <div className="mt-3 grid grid-cols-3 gap-px bg-line text-[13px]">
-            {[
-              ["Pulled", `${state.imported.toLocaleString()} of ${Math.min(state.max, state.total ?? state.max).toLocaleString()}`],
-              ["In list", state.added.toLocaleString()],
-              ["Suppressed", state.suppressed.toLocaleString()],
-            ].map(([k, v]) => (
-              <div key={k} className="bg-paper p-3">
-                <div className="text-muted">{k}</div>
-                <div className="mt-1 font-mono text-[18px]">{v}</div>
-              </div>
-            ))}
-          </div>
-          {listId && !running && (
-            <Link href={`/leads?list=${listId}`} className="link mt-4 inline-block text-[13px]">
-              Open list
-            </Link>
-          )}
-        </section>
-      )}
-
-      {error && (
-        <p role="alert" className="border-l-2 border-ink pl-3 text-[13px]">
-          {error}
-        </p>
-      )}
+      {state && <ImportProgress state={state} listId={listId} running={running} />}
+      <ErrorNote error={error} />
     </div>
   );
 }

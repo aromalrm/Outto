@@ -14,6 +14,7 @@ import { loadQueue } from "@/lib/services/approvals";
 import { loadInbox, loadThread } from "@/lib/services/inbox";
 import { loadAnalytics } from "@/lib/services/analytics";
 import { ensureList, importBatch, finishImport } from "@/lib/services/import-actions";
+import { resolveReview } from "@/lib/services/lead-source-actions";
 import { addSuppressions } from "@/lib/services/suppression-actions";
 import { saveSequence } from "@/lib/services/sequence-actions";
 import { enrollList, launchCampaign, pauseCampaign } from "@/lib/services/enroll-actions";
@@ -203,6 +204,42 @@ export const OPS: Op[] = [
         .upsert(i.lead_ids.map((lead_id) => ({ list_id: i.list_id, lead_id })), { onConflict: "list_id,lead_id", ignoreDuplicates: true });
       if (error) throw new OpError(422, error.message);
       return { list_id: i.list_id, added: i.lead_ids.length };
+    },
+  }),
+  op({
+    name: "list_review",
+    title: "People waiting for review on a list",
+    description:
+      "People an import found who are already in another list or campaign. They wait here, outside the list, until someone adds them or leaves them out. Shows where else each one is.",
+    method: "GET",
+    path: "/lists/{list_id}/review",
+    input: z.object({ list_id: id }),
+    readOnly: true,
+    run: async (i) => {
+      const supabase = await createClient();
+      found((await supabase.from("lead_lists").select("id").eq("id", i.list_id).maybeSingle()).data, "List");
+      const { data, error, count } = await supabase
+        .from("lead_list_reviews")
+        .select("lead_id, other_lists, other_campaigns, created_at, lead:leads(full_name, title, linkedin_url)", { count: "exact" })
+        .eq("list_id", i.list_id)
+        .order("created_at")
+        .limit(500);
+      if (error) throw new OpError(422, error.message);
+      return { list_id: i.list_id, waiting: count ?? 0, people: data ?? [] };
+    },
+  }),
+  op({
+    name: "resolve_review",
+    title: "Add or leave out people waiting for review",
+    description: "Adds people waiting in a list's review queue to the list (add: true) or leaves them out (add: false). Without lead_ids, applies to everyone waiting.",
+    method: "POST",
+    path: "/lists/{list_id}/review",
+    input: z.object({ list_id: id, add: z.boolean(), lead_ids: z.array(id).min(1).max(500).optional() }),
+    readOnly: false,
+    run: async (i) => {
+      const r = await resolveReview({ listId: i.list_id, leadIds: i.lead_ids, add: i.add });
+      if (r.error) throw new OpError(422, r.error);
+      return { list_id: i.list_id, resolved: r.resolved };
     },
   }),
   op({

@@ -19,8 +19,11 @@ import type { ImportResult } from "./import-actions";
 const PAGE = 50;
 
 export type SearchSource = {
-  type: "linkedin_search" | "sales_nav";
-  url: string;
+  type: "linkedin_search" | "sales_nav" | "find_leads";
+  /** a pasted search URL; Find Leads stores its filters in params instead */
+  url?: string;
+  params?: Record<string, unknown>;
+  label?: string;
   api?: SearchApi;
   sender_id?: string;
   status: "pending_import" | "importing" | "paused_daily_limit" | "done" | "failed";
@@ -131,7 +134,7 @@ export async function importLinkedinPage(listIdRaw: string): Promise<PageOutcome
   const { data: list } = await supabase.from("lead_lists").select("source").eq("id", listId).maybeSingle();
   const src = list?.source as SearchSource | null;
   const empty = { imported: 0, max: 0, total: null, usedToday: 0, cap: 0 };
-  if (!src?.sender_id || !src.api) return { ok: false, error: "This list has no LinkedIn search attached.", status: "failed", ...empty };
+  if (!src?.sender_id || !src.api || (!src.url && !src.params)) return { ok: false, error: "This list has no LinkedIn search attached.", status: "failed", ...empty };
 
   const save = (patch: Partial<SearchSource>) =>
     supabase.from("lead_lists").update({ source: { ...src, ...patch } }).eq("id", listId);
@@ -163,6 +166,7 @@ export async function importLinkedinPage(listIdRaw: string): Promise<PageOutcome
       accountId: sender.unipile_account_id,
       api: src.api,
       url: src.url,
+      params: src.url ? undefined : src.params,
       cursor: src.cursor,
       limit,
     });
@@ -174,9 +178,15 @@ export async function importLinkedinPage(listIdRaw: string): Promise<PageOutcome
 
   const items = res.items ?? [];
   const leads = items.map(searchItemToLead).filter((l) => l !== null);
-  let page: ImportResult = { inserted: 0, updated: 0, suppressed: 0, skipped: 0 };
+  let page: ImportResult = { inserted: 0, updated: 0, suppressed: 0, skipped: 0, review: 0 };
   if (leads.length) {
-    const { data, error } = await supabase.rpc("import_leads", { p_list_id: listId, p_rows: leads, p_source: "linkedin_search" });
+    // people already in another list or campaign wait in the list's review queue
+    const { data, error } = await supabase.rpc("import_leads", {
+      p_list_id: listId,
+      p_rows: leads,
+      p_source: src.type === "find_leads" ? "find_leads" : "linkedin_search",
+      p_review: true,
+    });
     if (error) {
       await save({ status: "failed", error: error.message });
       return { ok: false, error: error.message, status: "failed", ...base };

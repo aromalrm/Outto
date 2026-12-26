@@ -108,16 +108,77 @@ export type SearchPage<T> = {
 export function searchLinkedinPeople<T>(opts: {
   accountId: string;
   api: "classic" | "sales_navigator" | "recruiter";
-  url: string;
+  /** a pasted search URL, or the filters of a built search (Find Leads) */
+  url?: string;
+  params?: Record<string, unknown>;
   cursor?: string | null;
   limit: number;
 }) {
   const q = new URLSearchParams({ account_id: opts.accountId, limit: String(opts.limit) });
+  // the cursor carries the search it came from
   if (opts.cursor) q.set("cursor", opts.cursor);
-  return call<SearchPage<T>>(`/linkedin/search?${q}`, {
-    method: "POST",
-    body: JSON.stringify({ api: opts.api, category: "people", url: opts.url }),
+  const body = opts.url ? { api: opts.api, category: "people", url: opts.url } : { ...opts.params, api: opts.api, category: "people" };
+  return call<SearchPage<T>>(`/linkedin/search?${q}`, { method: "POST", body: JSON.stringify(body) });
+}
+
+export type SearchParameter = { id: string; title?: string; name?: string };
+
+/** LinkedIn filters take ids, not text: look up locations, industries and the like by name. */
+export function searchLinkedinParameters(opts: {
+  accountId: string;
+  type: "LOCATION" | "REGION" | "INDUSTRY" | "COMPANY" | "JOB_TITLE" | "SCHOOL";
+  keywords: string;
+  service?: "CLASSIC" | "SALES_NAVIGATOR";
+  limit?: number;
+}) {
+  const q = new URLSearchParams({
+    account_id: opts.accountId,
+    type: opts.type,
+    keywords: opts.keywords,
+    limit: String(opts.limit ?? 10),
+    service: opts.service ?? "CLASSIC",
   });
+  return call<{ items: SearchParameter[] }>(`/linkedin/search/parameters?${q}`);
+}
+
+/** A post by the id in its URL (activity id or urn); the result's `social_id` is what reactions and comments need. */
+export function getLinkedinPost(accountId: string, identifier: string) {
+  const q = new URLSearchParams({ account_id: accountId });
+  return call<UnipilePost & { reaction_counter?: number; comment_counter?: number }>(`/posts/${encodeURIComponent(identifier)}?${q}`);
+}
+
+/** Someone who reacted to a post. Shapes vary a little, so every field is optional. */
+export type PostReaction = {
+  value?: string;
+  author?: {
+    id?: string | null;
+    name?: string | null;
+    headline?: string | null;
+    profile_url?: string | null;
+    public_identifier?: string | null;
+    network_distance?: string | null;
+    type?: string | null;
+  } | null;
+};
+
+export function listPostReactions(accountId: string, socialId: string, cursor?: string | null, limit = 100) {
+  const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
+  if (cursor) q.set("cursor", cursor);
+  return call<{ items: PostReaction[]; cursor?: string | null }>(`/posts/${encodeURIComponent(socialId)}/reactions?${q}`);
+}
+
+export type PostComment = {
+  id?: string;
+  text?: string;
+  date?: string;
+  author?: string | null;
+  author_details?: { id?: string | null; headline?: string | null; profile_url?: string | null; network_distance?: string | null } | null;
+};
+
+export function listPostComments(accountId: string, socialId: string, cursor?: string | null, limit = 100) {
+  const q = new URLSearchParams({ account_id: accountId, limit: String(limit) });
+  if (cursor) q.set("cursor", cursor);
+  return call<{ items: PostComment[]; cursor?: string | null; total_items?: number | null }>(`/posts/${encodeURIComponent(socialId)}/comments?${q}`);
 }
 
 // ---------------------------------------------------------------- actions used by the scheduler
@@ -255,7 +316,15 @@ export function sendEmail(opts: {
   return call<{ object?: string; tracking_id?: string; provider_id?: string }>("/emails", { method: "POST", body: form });
 }
 
-export type UnipileRelation = { member_id?: string; public_identifier?: string; public_profile_url?: string; created_at?: number | string };
+export type UnipileRelation = {
+  member_id?: string;
+  public_identifier?: string;
+  public_profile_url?: string;
+  first_name?: string;
+  last_name?: string;
+  headline?: string;
+  created_at?: number | string;
+};
 
 /** Most recent first-degree connections. */
 export function listLinkedinRelations(accountId: string, limit = 100, cursor?: string | null) {

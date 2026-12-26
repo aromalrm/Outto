@@ -20,7 +20,7 @@ const LeadInputSchema = z.object({
   properties: z.record(z.string().max(80), z.string().max(2000)),
 });
 
-export type ImportResult = { inserted: number; updated: number; suppressed: number; skipped: number };
+export type ImportResult = { inserted: number; updated: number; suppressed: number; skipped: number; review?: number };
 
 /** Returns the id of an existing list, or creates one by name. */
 export async function ensureList(input: { listId?: string; name?: string; source?: Record<string, unknown> }) {
@@ -45,7 +45,8 @@ export async function importBatch(listId: string, rows: unknown[], source = "csv
   // server actions take any argument from the browser: only known sources
   source = z.enum(["csv", "api", "search", "manual", "extension"]).parse(source);
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("import_leads", { p_list_id: list, p_rows: leads, p_source: source });
+  // people already in another list or campaign wait in the list's review queue
+  const { data, error } = await supabase.rpc("import_leads", { p_list_id: list, p_rows: leads, p_source: source, p_review: source !== "api" });
   if (error) throw new Error(error.message);
   return data as ImportResult;
 }
