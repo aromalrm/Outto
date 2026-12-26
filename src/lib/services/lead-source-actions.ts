@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { unipileConfigured } from "@/lib/env";
 import { UnipileError, searchLinkedinParameters, searchLinkedinPeople } from "@/lib/unipile";
 import { SEARCH_DAILY, searchItemToLead, senderSupports, type SearchItem } from "@/lib/leads/linkedin-search";
@@ -63,6 +63,9 @@ async function newList(name: string, source: Record<string, unknown>, userId: st
 
 // ------------------------------------------------------------------ Find Leads
 
+/** Filter lookups an account may make per hour: each one is a request made as the member. */
+const LOOKUPS_PER_HOUR = 60;
+
 /** Type-ahead for the filters LinkedIn takes as ids: locations and industries. */
 export async function findFilterOptions(input: { senderId: string; api: Api; field: "location" | "industry"; q: string }): Promise<Picked[]> {
   await requireUser();
@@ -73,6 +76,15 @@ export async function findFilterOptions(input: { senderId: string; api: Api; fie
   const s = await usableSender(input.senderId);
   if ("error" in s) return [];
   const { type, service } = parameterType(api, z.enum(["location", "industry"]).parse(input.field));
+  const admin = createAdminClient();
+  const { count } = await admin
+    .from("events")
+    .select("id", { count: "exact", head: true })
+    .eq("type", "linkedin.lookup")
+    .eq("sender_id", s.sender.id)
+    .gte("created_at", new Date(Date.now() - 3_600_000).toISOString());
+  if ((count ?? 0) >= LOOKUPS_PER_HOUR) return [];
+  await admin.from("events").insert({ type: "linkedin.lookup", sender_id: s.sender.id, payload: { field: input.field } });
   try {
     const res = await searchLinkedinParameters({ accountId: s.sender.unipile_account_id, type, keywords: q.data, service, limit: 8 });
     return (res.items ?? []).map((p) => ({ id: String(p.id), name: p.title ?? p.name ?? String(p.id) }));

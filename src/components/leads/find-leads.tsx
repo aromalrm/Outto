@@ -31,14 +31,19 @@ function IdPicker(props: {
   const [q, setQ] = useState("");
   const [options, setOptions] = useState<Picked[]>([]);
   const seq = useRef(0);
+  // each lookup is a request made as the LinkedIn member: ask once per term
+  const cache = useRef(new Map<string, Picked[]>());
   useEffect(() => {
     const term = q.trim();
     if (term.length < 2) return;
+    const key = `${props.senderId}|${props.api}|${props.field}|${term.toLowerCase()}`;
     const n = ++seq.current;
     const t = setTimeout(async () => {
-      const res = await findFilterOptions({ senderId: props.senderId, api: props.api, field: props.field, q: term });
+      const hit = cache.current.get(key);
+      const res = hit ?? (await findFilterOptions({ senderId: props.senderId, api: props.api, field: props.field, q: term }));
+      if (!hit) cache.current.set(key, res);
       if (n === seq.current) setOptions(res);
-    }, 350);
+    }, 400);
     return () => clearTimeout(t);
   }, [q, props.senderId, props.api, props.field]);
   const id = `pick-${props.field}`;
@@ -125,6 +130,13 @@ export function FindLeads({ senders }: { senders: SenderOption[] }) {
   const stop = useRef(false);
 
   const useApi: Api = api === "sales_navigator" && navAvailable ? "sales_navigator" : "classic";
+  // location and industry ids differ between the two products: drop picks made for the other one
+  const [pickedFor, setPickedFor] = useState<Api>(useApi);
+  if (pickedFor !== useApi) {
+    setPickedFor(useApi);
+    setF((x) => ({ ...x, locations: [], industries: [] }));
+    setPreview(null);
+  }
   const set = (patch: Partial<FindFilters>) => {
     setF((x) => ({ ...x, ...patch }));
     setPreview(null);
@@ -193,8 +205,6 @@ export function FindLeads({ senders }: { senders: SenderOption[] }) {
             value={useApi}
             onChange={(e) => {
               setApi(e.target.value as Api);
-              // location and industry ids differ between the two products
-              set({ locations: [], industries: [] });
             }}
             disabled={disabled}
           >

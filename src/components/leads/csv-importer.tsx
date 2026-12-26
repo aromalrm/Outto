@@ -73,7 +73,7 @@ export function CsvImporter({ lists, defaultList }: { lists: { id: string; name:
     setError(null);
     try {
       const listId = await ensureList(listChoice === "new" ? { name: newName || parsed.file } : { listId: listChoice });
-      const totals: ImportResult = { inserted: 0, updated: 0, suppressed: 0, skipped: 0 };
+      const totals: ImportResult = { inserted: 0, updated: 0, suppressed: 0, skipped: 0, review: 0 };
       setProgress({ done: 0, total: leads.valid.length });
       for (let i = 0; i < leads.valid.length; i += BATCH) {
         const r = await importBatch(listId, leads.valid.slice(i, i + BATCH));
@@ -81,6 +81,7 @@ export function CsvImporter({ lists, defaultList }: { lists: { id: string; name:
         totals.updated += r.updated;
         totals.suppressed += r.suppressed;
         totals.skipped += r.skipped;
+        totals.review = (totals.review ?? 0) + (r.review ?? 0);
         setProgress({ done: Math.min(i + BATCH, leads.valid.length), total: leads.valid.length });
       }
       await finishImport(listId, { ...totals, file: parsed.file });
@@ -113,6 +114,12 @@ export function CsvImporter({ lists, defaultList }: { lists: { id: string; name:
         <p className="mt-4 text-[13px] text-muted">
           Suppressed leads are kept in the list but will be skipped when you enroll them in a campaign.
         </p>
+        {(result.review ?? 0) > 0 && (
+          <p className="mt-2 border-l-2 border-ink pl-3 text-[13px]">
+            {result.review} {result.review === 1 ? "person is" : "people are"} already in another list or campaign. They wait on the
+            list for you to add or leave out, and aren&apos;t in it until you do.
+          </p>
+        )}
         <div className="mt-6 flex gap-2">
           <Link href={`/leads?list=${result.listId}`} className="inline-flex h-9 items-center bg-ink px-4 text-sm font-medium text-paper">
             Open list

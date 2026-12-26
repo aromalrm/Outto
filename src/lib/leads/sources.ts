@@ -215,8 +215,9 @@ export async function followEngagers(db: SupabaseClient, listId: string, userId:
       await logPage(sender.id, userId, listId, pulled);
       used += pulled;
       added += r.inserted + (r.review ?? 0);
-      // a page with nobody new means the rest are people we already have
-      if (!cursor || !pulled || r.inserted + (r.review ?? 0) === 0) break;
+      // LinkedIn doesn't list engagers newest first (comments come "most relevant"), so a page of
+      // people we already have says nothing about the next one: keep going to the page limit
+      if (!cursor || !pulled) break;
     }
   }
   await save({ last_followed_at: new Date().toISOString(), imported: src.imported + added, error: null });

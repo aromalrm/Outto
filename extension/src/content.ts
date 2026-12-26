@@ -103,6 +103,7 @@ async function addPeople(profiles: PageProfile[], target: { listId?: string; lis
     let inserted = 0;
     let updated = 0;
     let suppressed = 0;
+    let review = 0;
     let listId = target.listId;
     for (let i = 0; i < profiles.length; i += 250) {
       const r = await send<{
@@ -110,6 +111,7 @@ async function addPeople(profiles: PageProfile[], target: { listId?: string; lis
         inserted: number;
         updated: number;
         suppressed: number;
+        review?: number;
       }>({
         type: "addLeads",
         ...(listId ? { listId } : { listName: target.listName }),
@@ -120,8 +122,13 @@ async function addPeople(profiles: PageProfile[], target: { listId?: string; lis
       inserted += r.inserted;
       updated += r.updated;
       suppressed += r.suppressed;
+      review += r.review ?? 0;
     }
-    note(`Added ${inserted} new, ${updated} already in Outto${suppressed ? `, ${suppressed} suppressed` : ""}.`);
+    // people already in another list or campaign wait on the list for review instead of joining it
+    note(
+      `Added ${inserted} new, ${updated - review} already in Outto${suppressed ? `, ${suppressed} suppressed` : ""}.` +
+        (review ? ` ${review} already in another list or campaign: review them on the list.` : ""),
+    );
     const open = el("button", {
       className: "alt",
       textContent: "Open the list",
